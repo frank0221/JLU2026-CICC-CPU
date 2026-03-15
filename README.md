@@ -37,5 +37,7 @@
 |       ├── IROM.xci                   # 指令存储器 IP
 |       └── DRAM.xci                   # 数据存储器 IP
 │
+├── doc/                           # 项目文档
+│
 └── README.md                      # 项目说明文档
 ```
