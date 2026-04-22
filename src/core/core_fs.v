@@ -64,9 +64,28 @@ assign fs_to_ds_bus = {
 reg                   fs_valid           ;
 wire                  fs_ready_go        ;
 
-assign fs_ready_go      = !br_stall;// || flush);
+//-------------------------------------------------------------
+// BRAM two-stage fetch: inst_arrived tracks BRAM read latency
+//-------------------------------------------------------------
+// When PS hands off a new PC (ps_to_fs_valid && fs_allowin),
+// BRAM address is latched on the rising edge. Data appears on
+// the NEXT rising edge. inst_arrived tracks this 1-cycle delay.
+reg                   inst_arrived       ;
+
+always @(posedge clk) begin
+    if (reset)
+        inst_arrived <= 1'b0;
+    else if (fs_allowin && ps_to_fs_valid)
+        inst_arrived <= 1'b0;   // 新 PC 刚进来，数据还没到
+    else if (fs_valid && !inst_arrived)
+        inst_arrived <= 1'b1;   // 下一拍 BRAM 数据到达
+end
+
+// fs_ready_go: 必须等 BRAM 数据到达后才能向 DS 传递
+assign fs_ready_go      = inst_arrived && !br_stall;
 assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall;
 assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
+
 always @(posedge clk) begin
     if (reset) begin
         fs_valid <= 1'b0;
@@ -81,25 +100,21 @@ end
 //-------------------------------------------------------------
 // exception
 //-------------------------------------------------------------
-// wire    [  31: 0]     fs_epc             ;
-// wire    [  31: 0]     fs_excode          ;
-// wire                  fs_ex              ;
-
 assign fs_epc           = ps_epc;
 assign fs_excode        = ps_excode;
 assign fs_ex            = ps_ex && fs_valid;
 //-------------------------------------------------------------
-// inst ram
+// inst ram — BRAM synchronous read latch
 //-------------------------------------------------------------
 reg     [  31: 0]     fs_inst_r          ;
-wire                  fs_inst_latch      ;
-reg                   fs_inst_latch_r    ;
 
+// 在 inst_arrived 的上升沿（即 BRAM 数据刚到的那一拍）锁存指令
+// 一旦锁存后保持不变，直到下一条指令到达
 always @(posedge clk) begin
     if (reset)
         fs_inst_r <= 32'b0;
-    else if (ps_to_fs_valid && fs_allowin)  // 只在真正流入新指令时才更新
-        fs_inst_r <= inst_sram_rdata;
+    else if (fs_valid && !inst_arrived)
+        fs_inst_r <= inst_sram_rdata;   // BRAM 数据刚到，锁存
 end
 
 // 输出
