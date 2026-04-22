@@ -151,3 +151,11 @@ set_property PACKAGE_PIN AJ29 [get_ports { virtual_seg[31] }]
 set_property IOSTANDARD LVCMOS18 [get_ports { virtual_seg[31] }]
 set_property PACKAGE_PIN AK26 [get_ports { virtual_seg[30] }]
 set_property IOSTANDARD LVCMOS18 [get_ports { virtual_seg[30] }]
+
+# ==============================================================================
+# CDC False Path Constraints
+# cpu_clk (clk_out2_pll) <-> cnt_clk (clk_out1_pll)
+# These cross-clock paths are protected by Gray code synchronizers in counter.sv
+# ==============================================================================
+set_false_path -from [get_clocks clk_out1_pll] -to [get_clocks clk_out2_pll]
+set_false_path -from [get_clocks clk_out2_pll] -to [get_clocks clk_out1_pll]

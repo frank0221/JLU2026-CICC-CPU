@@ -65,10 +65,9 @@ module student_top#(
               .perip_rdata        (perip_rdata)
           );
 
-    IROM_BRAM Mem_IROM (
-             .clka       (w_cpu_clk),
-             .addra      (inst_addr),
-             .douta      (instruction)
+    IROM Mem_IROM (
+             .a          (inst_addr),
+             .spo        (instruction)
          );
 
     perip_bridge bridge_inst (

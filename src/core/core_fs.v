@@ -95,24 +95,6 @@ reg     [  31: 0]     fs_inst_r          ;
 wire                  fs_inst_latch      ;
 reg                   fs_inst_latch_r    ;
 
-/*assign fs_inst_latch = !(ps_to_fs_valid && fs_allowin);
-always @(posedge clk) begin                                        
-    if(reset) begin                               
-        fs_inst_latch_r <= 1'b0;
-    end else begin
-        fs_inst_latch_r <= fs_inst_latch;
-    end                           
-end
-
-
-always @(posedge clk) begin
-    if (reset)
-        fs_inst_r <= 32'b0;
-    else if (!fs_inst_latch_r)  // latch = 0 表示允许读取新指令
-        fs_inst_r <= inst_sram_rdata;
-end
-*/
-
 always @(posedge clk) begin
     if (reset)
         fs_inst_r <= 32'b0;
@@ -141,3 +123,4 @@ branch_predict branch_predict1(
 assign pc_next = branch_pc ;
 
 endmodule
+
