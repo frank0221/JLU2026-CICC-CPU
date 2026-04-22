@@ -1,26 +1,29 @@
 # Vivado IP - only track .xci config and .coe init files
+# Exclude all generated artifacts
 ip/**/doc/
 ip/**/hdl/
 ip/**/sim/
 ip/**/simulation/
 ip/**/synth/
+ip/**/misc/
 ip/**/*.dcp
 ip/**/*.xml
 ip/**/*.veo
 ip/**/*.vho
 ip/**/*.mif
+ip/**/*.vh
+ip/**/*.vhd
+ip/**/*.xdc
+ip/**/*.log
 ip/**/*_stub.*
 ip/**/*_sim_netlist.*
-ip/**/*_ooc.xdc
-ip/**/summary.log
-ip/**/*.vhd
-ip/**/*.v
-!ip/**/pll*.v
-ip/**/*.vh
-ip/**/*.xdc
 ip/**/*.bak*
 
-# Keep these
+# Exclude all .v EXCEPT pll.v and pll_clk_wiz.v (needed for synthesis)
+ip/**/*.v
+!ip/pll/pll.v
+!ip/pll/pll_clk_wiz.v
+
+# Always keep these
 !ip/**/*.xci
 !ip/**/*.coe
-!.gitignore
