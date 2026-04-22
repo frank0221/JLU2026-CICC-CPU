@@ -120,22 +120,29 @@ module perip_bridge(
     );
 
     // BRAM read data arrives 1 cycle after address is sent.
-    // We must delay the address-range check by 1 cycle to match.
+    // MMIO reads are combinational, but perip_rdata goes to MEM stage,
+    // so we must also delay the MMIO address matching by 1 cycle.
     logic dram_rd_valid_r;
+    logic mmio_rd_valid_r;
     logic [31:0] perip_addr_r;  // address from previous cycle
+    logic [31:0] mmio_rdata_r;  // MMIO read data registered
+    logic [31:0] cnt_rdata_r;   // counter read data registered
+
     always_ff @(posedge clk) begin
         dram_rd_valid_r <= (perip_addr >= DRAM_ADDR_START && perip_addr < DRAM_ADDR_END) && ~perip_wen;
+        mmio_rd_valid_r <= ~(perip_addr >= DRAM_ADDR_START && perip_addr < DRAM_ADDR_END) && ~perip_wen;
         perip_addr_r    <= perip_addr;
+        mmio_rdata_r    <= mmio_rdata;
+        cnt_rdata_r     <= cnt_rdata;
     end
 
-    // For MMIO reads (combinational/same-cycle): use current perip_addr
-    // For DRAM reads (BRAM, 1-cycle latency): use delayed flag
+    // All reads now use delayed (registered) signals to match MEM stage timing
     assign perip_rdata = dram_rd_valid_r ? dram_rdata :
-                        {32{perip_addr == SW0_ADDR}} & mmio_rdata |
-                        {32{perip_addr == SW1_ADDR}} & mmio_rdata |
-                        {32{perip_addr == KEY_ADDR}} & mmio_rdata |
-                        {32{perip_addr == SEG_ADDR}} & mmio_rdata |
-                        {32{perip_addr == CNT_ADDR}} & cnt_rdata;
+                        {32{perip_addr_r == SW0_ADDR}} & mmio_rdata_r |
+                        {32{perip_addr_r == SW1_ADDR}} & mmio_rdata_r |
+                        {32{perip_addr_r == KEY_ADDR}} & mmio_rdata_r |
+                        {32{perip_addr_r == SEG_ADDR}} & mmio_rdata_r |
+                        {32{perip_addr_r == CNT_ADDR}} & cnt_rdata_r;
     
     assign virtual_led_output = LED;
     assign virtual_seg_output = seg_output;
