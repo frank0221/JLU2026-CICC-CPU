@@ -1,0 +1,26 @@
+# Vivado IP - only track .xci config and .coe init files
+ip/**/doc/
+ip/**/hdl/
+ip/**/sim/
+ip/**/simulation/
+ip/**/synth/
+ip/**/*.dcp
+ip/**/*.xml
+ip/**/*.veo
+ip/**/*.vho
+ip/**/*.mif
+ip/**/*_stub.*
+ip/**/*_sim_netlist.*
+ip/**/*_ooc.xdc
+ip/**/summary.log
+ip/**/*.vhd
+ip/**/*.v
+!ip/**/pll*.v
+ip/**/*.vh
+ip/**/*.xdc
+ip/**/*.bak*
+
+# Keep these
+!ip/**/*.xci
+!ip/**/*.coe
+!.gitignore
