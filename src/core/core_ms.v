@@ -139,7 +139,10 @@ wire    [31: 0]     ms_rf_data         ;
 // and excluding Load here breaks the DRAM→forward→branch→IROM combinational path
 assign ms_fwd_valid     = {4{ ms_valid && !ms_res_from_mem }} & ms_gpr_strb;
 assign ms_rf_dest       = ms_dest;
-assign ms_rf_data       = ms_result;
+// Use ms_exe_result instead of ms_result to physically cut DRAM path from forward MUX.
+// For non-Load: ms_result == ms_exe_result (same value).
+// For Load: ms_fwd_valid == 0 anyway, so this value is never selected.
+assign ms_rf_data       = ms_exe_result;
 
 // Block DS when MEM stage has a Load — prevents long combinational path
 // from DRAM→Load_align→forward→branch_compare→PC→IROM
