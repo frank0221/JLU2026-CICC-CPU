@@ -143,7 +143,8 @@ wire    [   4: 0]     rs1                ;
 wire    [   4: 0]     rs2                ;
 wire    [   4: 0]     es_rf_dest         ;
 
-assign ds_ready_go      = !(es_blk_valid && (rs1 == es_rf_dest || rs2 == es_rf_dest));
+assign ds_ready_go      = !(es_blk_valid && (rs1 == es_rf_dest || rs2 == es_rf_dest))
+                         && !(ms_blk_valid && (rs1 == ms_rf_dest || rs2 == ms_rf_dest));
 assign ds_allowin       = !ds_valid || ds_ready_go && es_allowin;
 assign ds_to_es_valid   = ds_valid && ds_ready_go && !ws_mret && !ws_ex;
 always @(posedge clk) begin
@@ -406,10 +407,12 @@ assign {
 wire    [ 3: 0]     ms_fwd_valid       ;
 wire    [ 4: 0]     ms_rf_dest         ;
 wire    [31: 0]     ms_rf_data         ;
+wire                ms_blk_valid       ;
 assign {
-    ms_fwd_valid,   // 40:37
-    ms_rf_dest,     // 36:32
-    ms_rf_data      // 31:0
+    ms_fwd_valid,   // 41:38
+    ms_rf_dest,     // 37:33
+    ms_rf_data,     // 32:1
+    ms_blk_valid    // 0:0
 } = ms_fwd_blk_bus;
 
 // from ws : for write back

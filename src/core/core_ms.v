@@ -139,10 +139,16 @@ assign ms_fwd_valid     = {4{ ms_valid }} & ms_gpr_strb;
 assign ms_rf_dest       = ms_dest;
 assign ms_rf_data       = ms_result;
 
+// Block DS when MEM stage has a Load — prevents long combinational path
+// from DRAM→Load_align→forward→branch_compare→PC→IROM
+wire                ms_blk_valid;
+assign ms_blk_valid     = ms_valid && ms_res_from_mem;
+
 assign ms_fwd_blk_bus = {
-    ms_fwd_valid,   // 40:37
-    ms_rf_dest,     // 36:32
-    ms_rf_data      // 31:0
+    ms_fwd_valid,   // 41:38
+    ms_rf_dest,     // 37:33
+    ms_rf_data,     // 32:1
+    ms_blk_valid    // 0:0
 };
 
 //-------------------------------------------------------------
