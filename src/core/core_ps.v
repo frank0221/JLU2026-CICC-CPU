@@ -74,12 +74,11 @@ assign {
 } = br_bus;
 
 wire new_pc_judge;
-assign new_pc_judge =inst_b_type ;//&& ~br_taken;
+// Branch prediction disabled — branch resolution is now in EXE stage
+assign new_pc_judge = 1'b0; // was: inst_b_type
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           br_taken                  ? br_target :
-                          (new_pc_judge)            ? new_pc    :
-                          //flush                     ?flush_target:
                           seq_pc;
 
 //-------------------------------------------------------------
