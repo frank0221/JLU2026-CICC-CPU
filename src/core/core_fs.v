@@ -17,7 +17,7 @@ module if_stage(
     // ex
     input                    ws_ex               ,
     input                    ws_mret             ,
-    // IROM interface (distributed RAM - combinational read!)
+    // IROM interface
     input      [  31: 0]     inst_sram_rdata     ,
     output     [  31: 0]     pc_next             ,
     output                   inst_b_type         ,
@@ -67,10 +67,24 @@ reg                   fs_valid           ;
 wire                  fs_ready_go        ;
 
 //-------------------------------------------------------------
-// Distributed RAM: combinational read, no latency!
-// No inst_arrived needed. Data is available immediately.
+// BRAM two-stage fetch: inst_arrived tracks BRAM read latency
 //-------------------------------------------------------------
-assign fs_ready_go      = !br_stall;
+// When PS hands off a new PC (ps_to_fs_valid && fs_allowin),
+// BRAM address is latched on the rising edge. Data appears on
+// the NEXT rising edge. inst_arrived tracks this 1-cycle delay.
+reg                   inst_arrived       ;
+
+always @(posedge clk) begin
+    if (reset)
+        inst_arrived <= 1'b0;
+    else if (fs_allowin && ps_to_fs_valid)
+        inst_arrived <= 1'b0;   // 新 PC 刚进来，数据还没到
+    else if (fs_valid && !inst_arrived)
+        inst_arrived <= 1'b1;   // 下一拍 BRAM 数据到达
+end
+
+// fs_ready_go: 必须等 BRAM 数据到达后才能向 DS 传递
+assign fs_ready_go      = inst_arrived && !br_stall;
 assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall;
 assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
 
@@ -92,13 +106,23 @@ assign fs_epc           = ps_epc;
 assign fs_excode        = ps_excode;
 assign fs_ex            = ps_ex && fs_valid;
 //-------------------------------------------------------------
-// inst ram — distributed RAM, combinational read
+// inst ram — BRAM synchronous read latch
 //-------------------------------------------------------------
-// IROM address = ps_pc (driven by PS, combinational)
-// IROM output = instruction (available immediately, no latency)
-assign fs_inst = inst_sram_rdata;
+reg     [  31: 0]     fs_inst_r          ;
 
-assign inst_b_type = (inst_sram_rdata[6:0] == 7'b1100011) ? 1 : 0;
+// 在 inst_arrived 的上升沿（即 BRAM 数据刚到的那一拍）锁存指令
+// 一旦锁存后保持不变，直到下一条指令到达
+always @(posedge clk) begin
+    if (reset)
+        fs_inst_r <= 32'b0;
+    else if (fs_valid && !inst_arrived)
+        fs_inst_r <= inst_sram_rdata;   // BRAM 数据刚到，锁存
+end
+
+// 输出
+assign fs_inst = fs_inst_r;
+
+assign inst_b_type = (fs_inst_r[6:0] == 7'b1100011) ? 1 : 0;
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
@@ -116,15 +140,27 @@ branch_history_table u_bht(
     .wr_taken      (bht_update_taken )
 );
 
-// BHT prediction: MSB=1 -> predict taken
+// BHT prediction: MSB=1 → predict taken
 assign bht_predict_taken = bht_counter[1];
 
-// predict_taken polarity: 1 = predict NOT taken, 0 = predict TAKEN
+// predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
+// fw_or_bw polarity: 1 = predict NOT taken, 0 = predict TAKEN
 assign predict_taken = ~bht_predict_taken;
 
-// Branch target from instruction bits (combinational from IROM output)
-wire [11:0] br_imm = {inst_sram_rdata[31], inst_sram_rdata[7], inst_sram_rdata[30:25], inst_sram_rdata[11:8]};
+// Branch target from instruction (reuse existing module)
+wire [31:0] branch_pc;
+branch_predict branch_predict1(
+    .pc(fs_pc),
+    .dest_inst(fs_inst_r),
+    .inst_b_type(inst_b_type),
+    .predict_pc(branch_pc),
+    .fw_or_bw()  // unused — replaced by BHT
+);
+
+// Override predict_pc: use BHT direction with computed target
+wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
 wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
 assign pc_next = (inst_b_type && bht_predict_taken) ? (fs_pc + br_offset) : (fs_pc + 32'd4);
 
 endmodule
+

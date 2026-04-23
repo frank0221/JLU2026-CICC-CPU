@@ -74,13 +74,12 @@ assign {
 } = br_bus;
 
 wire new_pc_judge;
-// FS→PS prediction redirect disabled to break combinational loop
-// through distributed RAM (IROM read is combinational).
-// BHT + EXE mispredict detection still active.
-assign new_pc_judge = 1'b0;
+// Branch prediction restored — FS predicts backward branches as taken
+assign new_pc_judge = inst_b_type;
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           br_taken                  ? br_target :
+                          (new_pc_judge)            ? new_pc    :
                           seq_pc;
 
 //-------------------------------------------------------------
