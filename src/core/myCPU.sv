@@ -51,7 +51,7 @@ wire    [`BR_BUS_WD       -1:0]     br_bus             ;
 wire    [`WS_TO_CSR_BUS_WD -1:0]    ws_to_csr_bus      ;
 wire    [`ES_FWD_BLK_BUS_WD -1:0]   es_fwd_blk_bus     ;
 wire    [`MS_FWD_BLK_BUS_WD -1:0]   ms_fwd_blk_bus     ;
-//wire    [1:0]                       es_st_addr         ;
+wire                                 es_br_taken        ;
 wire [31:0] pc_next;
 wire        inst_b_type;
 wire        pre_taken;
@@ -115,10 +115,6 @@ id_stage id_stage(
     //allowin
     .es_allowin     (es_allowin     ),
     .ds_allowin     (ds_allowin     ),
-    //brbus
-    .br_bus         (br_bus         ),
-    //branch stall
-    .br_stall       (br_stall       ),
     //from fs
     .fs_to_ds_valid (fs_to_ds_valid ),
     .fs_to_ds_bus   (fs_to_ds_bus   ),
@@ -131,14 +127,13 @@ id_stage id_stage(
     // ex
     .ws_ex          (ws_ex          ),
     .ws_mret        (ws_mret        ),
+    // branch flush from EXE
+    .es_br_taken    (es_br_taken    ),
     // forward & block
     .es_fwd_blk_bus (es_fwd_blk_bus ),
     .ms_fwd_blk_bus (ms_fwd_blk_bus ),
     //to rf: for write back
     .ws_to_rf_bus   (ws_to_rf_bus   )
-    //.fw_or_bw       (pre_taken)
-    //.flush          (flush),
-    //.flush_target   (flush_target)
 );
 // EXE stage
 exe_stage exe_stage(
@@ -158,12 +153,15 @@ exe_stage exe_stage(
     .ws_mret        (ws_mret        ),
     // forward & block
     .es_fwd_blk_bus (es_fwd_blk_bus ),
+    // branch resolution (from EXE)
+    .br_bus         (br_bus         ),
+    .br_stall       (br_stall       ),
+    .es_br_taken    (es_br_taken    ),
     // data sram interface
     .data_sram_wen   (perip_wen   ),
     .data_sram_mask  (perip_mask  ),
     .data_sram_addr (perip_addr ),
     .data_sram_wdata(perip_wdata)
-    //.es_st_addr(es_st_addr)
 );
 // MEM stage
 mem_stage mem_stage(

@@ -17,12 +17,15 @@ module exe_stage(
     input                    ws_mret             ,
     // forword & block from es
     output     [`ES_FWD_BLK_BUS_WD -1:0]     es_fwd_blk_bus      ,
+    // branch resolution (moved from DS)
+    output     [`BR_BUS_WD -1:0]             br_bus              ,
+    output                                   br_stall            ,
+    output                                   es_br_taken         ,
     // DRAM interface
     output                   data_sram_wen        ,
-    output     [   1: 0]     data_sram_mask      , // mask
-    output     [  31: 0]     data_sram_addr      , // perip_addr
+    output     [   1: 0]     data_sram_mask      ,
+    output     [  31: 0]     data_sram_addr      ,
     output     [  31: 0]     data_sram_wdata     
-    //output     [   1: 0]     es_st_addr
 );
 //-------------------------------------------------------------
 // pipeline
@@ -76,44 +79,62 @@ wire                  es_inst_jl         ;
 wire                  inst_ebreak        ;
 wire                  inst_ecall         ;
 
+// Branch signals (new for branch-in-EXE)
+wire                  es_inst_jal        ;
+wire                  es_inst_beq        ;
+wire                  es_inst_bne        ;
+wire                  es_inst_blt        ;
+wire                  es_inst_bge        ;
+wire                  es_inst_bltu       ;
+wire                  es_inst_bgeu       ;
+wire    [  19: 0]     es_imm_j           ;
+
 assign {
-    es_einst        ,                                               //342:311
-    inst_ebreak     ,                                               //310:310
-    inst_ecall      ,                                               //309:309
-    es_inst_jl      ,                                               //308:308
-    ds_epc          ,                                               //307:276
-    ds_excode       ,                                               //275:244
-    ds_ex           ,                                               //243:243
-    inst_mret       ,                                               //242:242
-    es_csr_addr     ,                                               //241:230
-    es_csr_rdata    ,                                               //229:198
-    es_csr_wdata    ,                                               //197:166
-    es_inst_lw      ,                                               //165:165
-    es_inst_lh      ,                                               //164:164
-    es_inst_lhu     ,                                               //163:163
-    es_inst_lb      ,                                               //162:162
-    es_inst_lbu     ,                                               //161:161
-    es_inst_sw      ,                                               //160:160
-    es_inst_sh      ,                                               //159:159
-    es_inst_sb      ,                                               //158:158
-    es_rs1_is_4     ,                                               //157:157
-    es_rs2_is_zero  ,                                               //156:156
-    es_imm_u        ,                                               //155:136
-    es_alu_op       ,                                               //135:126
-    es_csr_op       ,                                               //125:125
-    es_rs1_is_imm_u ,                                               //124:124
-    es_rs2_is_imm   ,                                               //123:123
-    es_rs2_is_shamt ,                                               //122:122
-    es_rs2_is_pc    ,                                               //121:121
-    es_res_from_mem ,                                               //120:120
-    es_gpr_we       ,                                               //119:119
-    es_mem_we       ,                                               //118:118
-    es_shamt        ,                                               //117:113
-    es_dest         ,                                               //112:108
-    es_imm          ,                                               //107:96
-    es_rs1_value    ,                                               //95 :64
-    es_rs2_value    ,                                               //63 :32
-    es_pc                                                           //31 :0
+    es_imm_j        ,                                               //370:351
+    es_inst_jal     ,                                               //350:350
+    es_inst_beq     ,                                               //349:349
+    es_inst_bne     ,                                               //348:348
+    es_inst_blt     ,                                               //347:347
+    es_inst_bge     ,                                               //346:346
+    es_inst_bltu    ,                                               //345:345
+    es_inst_bgeu    ,                                               //344:344
+    es_einst        ,                                               //343:312
+    inst_ebreak     ,                                               //311:311
+    inst_ecall      ,                                               //310:310
+    es_inst_jl      ,                                               //309:309
+    ds_epc          ,                                               //308:277
+    ds_excode       ,                                               //276:245
+    ds_ex           ,                                               //244:244
+    inst_mret       ,                                               //243:243
+    es_csr_addr     ,                                               //242:231
+    es_csr_rdata    ,                                               //230:199
+    es_csr_wdata    ,                                               //198:167
+    es_inst_lw      ,                                               //166:166
+    es_inst_lh      ,                                               //165:165
+    es_inst_lhu     ,                                               //164:164
+    es_inst_lb      ,                                               //163:163
+    es_inst_lbu     ,                                               //162:162
+    es_inst_sw      ,                                               //161:161
+    es_inst_sh      ,                                               //160:160
+    es_inst_sb      ,                                               //159:159
+    es_rs1_is_4     ,                                               //158:158
+    es_rs2_is_zero  ,                                               //157:157
+    es_imm_u        ,                                               //156:137
+    es_alu_op       ,                                               //136:127
+    es_csr_op       ,                                               //126:126
+    es_rs1_is_imm_u ,                                               //125:125
+    es_rs2_is_imm   ,                                               //124:124
+    es_rs2_is_shamt ,                                               //123:123
+    es_rs2_is_pc    ,                                               //122:122
+    es_res_from_mem ,                                               //121:121
+    es_gpr_we       ,                                               //120:120
+    es_mem_we       ,                                               //119:119
+    es_shamt        ,                                               //118:114
+    es_dest         ,                                               //113:109
+    es_imm          ,                                               //108:97
+    es_rs1_value    ,                                               //96 :65
+    es_rs2_value    ,                                               //64 :33
+    es_pc                                                           //32 :0
 } = ds_to_es_bus_r;
 
 //to ms
@@ -208,6 +229,42 @@ assign es_fwd_blk_bus = {
     es_rf_data,     // 32:1
     es_blk_valid    // 0:0
 };
+
+//-------------------------------------------------------------
+// branch resolution (moved from DS)
+//-------------------------------------------------------------
+wire                  es_inst_jalr;
+assign es_inst_jalr    = es_inst_jl && !es_inst_jal;
+
+// Branch comparison
+wire beq_judge  = (es_rs1_value == es_rs2_value);
+wire blt_judge  = ($signed(es_rs1_value) < $signed(es_rs2_value));
+wire bltu_judge = (es_rs1_value < es_rs2_value);
+
+// Branch taken?
+assign es_br_taken = (
+    (es_inst_beq  & beq_judge)   |
+    (es_inst_bne  & !beq_judge)  |
+    (es_inst_blt  & blt_judge)   |
+    (es_inst_bltu & bltu_judge)  |
+    (es_inst_bge  & !blt_judge)  |
+    (es_inst_bgeu & !bltu_judge) |
+    es_inst_jal                  |
+    es_inst_jalr
+) & es_valid & !ws_ex & !ws_mret;
+
+assign br_stall = es_br_taken;
+
+// Branch target calculation
+wire [31:0] br_b_target = $signed({es_imm, 1'b0}) + $signed(es_pc);
+wire [31:0] br_j_target = $signed({es_imm_j, 1'b0}) + $signed(es_pc);
+wire [31:0] jalr_target = ($signed({{20{es_imm[11]}}, es_imm}) + $signed(es_rs1_value)) & ~32'h1;
+
+wire [31:0] es_br_target = es_inst_jal  ? br_j_target :
+                           es_inst_jalr ? jalr_target  :
+                                          br_b_target  ;
+
+assign br_bus = {es_br_taken, es_br_target};
 
 //-------------------------------------------------------------
 // exception

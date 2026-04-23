@@ -6,10 +6,6 @@ module id_stage(
     //allowin
     input                    es_allowin          ,
     output                   ds_allowin          ,
-    //to ps: for branch and jump
-    output     [`BR_BUS_WD       -1:0]     br_bus              ,
-    //to fs: for branch stall
-    output                   br_stall            ,
     //from fs
     input                    fs_to_ds_valid      ,
     input      [`FS_TO_DS_BUS_WD -1:0]     fs_to_ds_bus        ,
@@ -22,15 +18,14 @@ module id_stage(
     // ex
     input                    ws_ex               ,
     input                    ws_mret             ,
+    // branch flush from EXE
+    input                    es_br_taken         ,
     // forword & block from es
     input      [`ES_FWD_BLK_BUS_WD -1:0]     es_fwd_blk_bus      ,
     // forword & block from ms
     input      [`MS_FWD_BLK_BUS_WD -1:0]     ms_fwd_blk_bus      ,
     //to rf: for write back
     input      [`WS_TO_RF_BUS_WD -1:0]       ws_to_rf_bus        
-    //output                                   flush               ,
-    //output     [ 31: 0]                      flush_target
-    //input                                    fw_or_bw
                 );
 //-------------------------------------------------------------
 // pipeline
@@ -93,45 +88,53 @@ assign {
     ds_pc
 }               = fs_to_ds_bus_r;
 
-// to es
+// to es — expanded for branch-in-EXE
 assign ds_to_es_bus                 = {
-    ds_einst     ,                                                  //342:311
-    inst_ebreak  ,                                                  //310:310
-    inst_ecall   ,                                                  //309:309
-    inst_jl      ,                                                  //308:308
-    ds_epc       ,                                                  //307:276
-    ds_excode    ,                                                  //275:244
-    ds_ex        ,                                                  //243:243
-    inst_mret    ,                                                  //242:242
-    csr_addr     ,                                                  //241:230
-    csr_rdata    ,                                                  //229:198
-    csr_wdata    ,                                                  //197:166
-    inst_lw      ,                                                  //165:165
-    inst_lh      ,                                                  //164:164
-    inst_lhu     ,                                                  //163:163
-    inst_lb      ,                                                  //162:162
-    inst_lbu     ,                                                  //161:161
-    inst_sw      ,                                                  //160:160
-    inst_sh      ,                                                  //159:159
-    inst_sb      ,                                                  //158:158
-    rs1_is_4     ,                                                  //157:157
-    rs2_is_zero  ,                                                  //156:156
-    imm_u        ,                                                  //155:136
-    alu_op       ,                                                  //135:126
-    csr_op       ,                                                  //125:125
-    rs1_is_imm_u ,                                                  //124:124
-    rs2_is_imm   ,                                                  //123:123
-    rs2_is_shamt ,                                                  //122:122
-    rs2_is_pc    ,                                                  //121:121
-    res_from_mem ,                                                  //120:120
-    gpr_we       ,                                                  //119:119
-    mem_we       ,                                                  //118:118
-    shamt        ,                                                  //117:113
-    dest         ,                                                  //112:108
-    imm          ,                                                  //107:96
-    rs1_value    ,                                                  //95 :64
-    rs2_value    ,                                                  //63 :32
-    ds_pc                                                           //31 :0
+    imm_j        ,                                                  //370:351 (20 bits)
+    inst_jal     ,                                                  //350:350
+    inst_beq     ,                                                  //349:349
+    inst_bne     ,                                                  //348:348
+    inst_blt     ,                                                  //347:347
+    inst_bge     ,                                                  //346:346
+    inst_bltu    ,                                                  //345:345
+    inst_bgeu    ,                                                  //344:344
+    ds_einst     ,                                                  //343:312
+    inst_ebreak  ,                                                  //311:311
+    inst_ecall   ,                                                  //310:310
+    inst_jl      ,                                                  //309:309
+    ds_epc       ,                                                  //308:277
+    ds_excode    ,                                                  //276:245
+    ds_ex        ,                                                  //244:244
+    inst_mret    ,                                                  //243:243
+    csr_addr     ,                                                  //242:231
+    csr_rdata    ,                                                  //230:199
+    csr_wdata    ,                                                  //198:167
+    inst_lw      ,                                                  //166:166
+    inst_lh      ,                                                  //165:165
+    inst_lhu     ,                                                  //164:164
+    inst_lb      ,                                                  //163:163
+    inst_lbu     ,                                                  //162:162
+    inst_sw      ,                                                  //161:161
+    inst_sh      ,                                                  //160:160
+    inst_sb      ,                                                  //159:159
+    rs1_is_4     ,                                                  //158:158
+    rs2_is_zero  ,                                                  //157:157
+    imm_u        ,                                                  //156:137
+    alu_op       ,                                                  //136:127
+    csr_op       ,                                                  //126:126
+    rs1_is_imm_u ,                                                  //125:125
+    rs2_is_imm   ,                                                  //124:124
+    rs2_is_shamt ,                                                  //123:123
+    rs2_is_pc    ,                                                  //122:122
+    res_from_mem ,                                                  //121:121
+    gpr_we       ,                                                  //120:120
+    mem_we       ,                                                  //119:119
+    shamt        ,                                                  //118:114
+    dest         ,                                                  //113:109
+    imm          ,                                                  //108:97
+    rs1_value    ,                                                  //96 :65
+    rs2_value    ,                                                  //64 :33
+    ds_pc                                                           //32 :0
 };
 
 // ds reg
@@ -146,9 +149,9 @@ wire    [   4: 0]     es_rf_dest         ;
 assign ds_ready_go      = !(es_blk_valid && (rs1 == es_rf_dest || rs2 == es_rf_dest))
                          && !(ms_blk_valid && (rs1 == ms_rf_dest || rs2 == ms_rf_dest));
 assign ds_allowin       = !ds_valid || ds_ready_go && es_allowin;
-assign ds_to_es_valid   = ds_valid && ds_ready_go && !ws_mret && !ws_ex;
+assign ds_to_es_valid   = ds_valid && ds_ready_go && !ws_mret && !ws_ex && !es_br_taken;
 always @(posedge clk) begin
-    if (reset) begin
+    if (reset || es_br_taken) begin
         ds_valid <= 1'b0;
     end else if (ds_allowin) begin
         ds_valid <= fs_to_ds_valid;
@@ -436,89 +439,10 @@ assign rs2_value        =
     ((rf_we == 4'b1111) && (rf_waddr  == rs2) && (rs2 != 5'b0)) ? rf_wdata :rf_rdata2;
 
 //-------------------------------------------------------------
-// branch and jump
+// branch and jump — MOVED TO EXE STAGE
+// DS no longer computes branch comparison.
+// Branch type signals and imm_j are passed to EXE via ds_to_es_bus.
 //-------------------------------------------------------------
-wire                  beq_judge          ;
-wire                  blt_judge          ;
-wire                  bltu_judge         ;
-wire    [  31: 0]     br_b_target        ;
-wire    [  31: 0]     br_j_target        ;
-wire    [  31: 0]     jalr_target        ;
-
-assign beq_judge        = (rs1_value == rs2_value);
-assign blt_judge        = ($signed(rs1_value) < $signed(rs2_value));
-assign bltu_judge       = (rs1_value < rs2_value);
-
-wire                  actual_taken       ;
-wire                  mispredict         ;
-wire                  ds_br_taken        ;
-wire    [  31: 0]     ds_br_target       ;
-//wire                  flush_target       ;
-
-assign predict_taken = ~ fw_or_bw        ;
-assign actual_taken  = (
-    (inst_beq  & beq_judge)   |
-    (inst_bne  & !beq_judge)  |
-    (inst_blt  & blt_judge)   |
-    (inst_bltu & bltu_judge)  |
-    (inst_bge  & !blt_judge)  |
-    (inst_bgeu & !bltu_judge) 
-);
-assign mispredict = (actual_taken != predict_taken);
-
-assign br_stall = ds_br_taken && ds_ready_go;
-//assign flush = mispredict;
-//assign flush_target = correct_pc;
-
-assign ds_br_taken      = (
- //   (inst_beq  & beq_judge)   |
- //   (inst_bne  & !beq_judge)  |
- //   (inst_blt  & blt_judge)   |
- //   (inst_bltu & bltu_judge)  |
- //   (inst_bge  & !blt_judge)  |
- //   (inst_bgeu & !bltu_judge) |
-    mispredict                | 
-    inst_jal                  |
-    inst_jalr
-) & ds_valid;
-
-//reg            mispredict_valid_r;
-//reg  [ 31 : 0] correct_pc_r;
-//wire           mispredict_valid;
-wire [ 31 : 0] correct_pc;
-
-/*always @(*)
-{
-    if(reset) begin
-        mispredict_valid    = 1'b0;
-        correct_pc          =32'b0;
-    end else if (mispredict) begin
-        mispredict_valid    = 1'b1;
-        correct_pc          = br_b_target;
-    end else begin
-        mispredict_valid    = 1'b0;
-}*/
-
-//assign mispredict_valid = (mispredict == 1'b1) ? 1'b1 : 1'b0;
-assign correct_pc       = (actual_taken) ? br_b_target : (ds_pc+4);
-
-assign br_b_target = $signed({imm_b, 1'b0}) + $signed(ds_pc);
-assign br_j_target = $signed({imm_j, 1'b0}) + $signed(ds_pc);
-assign jalr_target = (($signed({{20{imm_i[11]}}, imm_i}) + $signed(rs1_value)) & ~'h1);
-
-assign ds_br_target     = //(inst_beq | inst_bne | inst_blt | inst_bltu | 
-                          //inst_bge | inst_bgeu) ? br_b_target :
-                          mispredict ? correct_pc  :
-                          inst_jal   ? br_j_target :
-                          inst_jalr  ? jalr_target :
-                          ds_pc;              
- 
-
-
- assign br_bus = {
-    ds_br_taken,
-    ds_br_target
-};
 //-------------------------------------------------------------
 // regfile
 //-------------------------------------------------------------
