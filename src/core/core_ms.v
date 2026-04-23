@@ -135,7 +135,9 @@ wire    [ 3: 0]     ms_fwd_valid       ;
 wire    [ 4: 0]     ms_rf_dest         ;
 wire    [31: 0]     ms_rf_data         ;
 
-assign ms_fwd_valid     = {4{ ms_valid }} & ms_gpr_strb;
+// Don't forward from MS when it's a Load — DS is already stalled by ms_blk_valid,
+// and excluding Load here breaks the DRAM→forward→branch→IROM combinational path
+assign ms_fwd_valid     = {4{ ms_valid && !ms_res_from_mem }} & ms_gpr_strb;
 assign ms_rf_dest       = ms_dest;
 assign ms_rf_data       = ms_result;
 
