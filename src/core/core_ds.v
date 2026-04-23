@@ -88,8 +88,9 @@ assign {
     ds_pc
 }               = fs_to_ds_bus_r;
 
-// to es — expanded for branch-in-EXE
+// to es — expanded for branch-in-EXE + prediction
 assign ds_to_es_bus                 = {
+    fw_or_bw     ,                                                  //371:371 (branch prediction)
     imm_j        ,                                                  //370:351 (20 bits)
     inst_jal     ,                                                  //350:350
     inst_beq     ,                                                  //349:349

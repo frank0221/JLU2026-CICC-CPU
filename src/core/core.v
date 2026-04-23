@@ -7,7 +7,7 @@
 
     `define PS_TO_FS_BUS_WD     97      //modify  
     `define FS_TO_DS_BUS_WD     130  
-    `define DS_TO_ES_BUS_WD     371  //modify: +27 for branch-in-EXE
+    `define DS_TO_ES_BUS_WD     372  //modify: +1 for fw_or_bw (branch prediction)
     `define ES_TO_MS_BUS_WD     221
     `define MS_TO_WS_BUS_WD     218  
     `define WS_TO_RF_BUS_WD     41

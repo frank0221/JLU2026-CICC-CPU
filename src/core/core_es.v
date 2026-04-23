@@ -88,8 +88,10 @@ wire                  es_inst_bge        ;
 wire                  es_inst_bltu       ;
 wire                  es_inst_bgeu       ;
 wire    [  19: 0]     es_imm_j           ;
+wire                  es_fw_or_bw        ;
 
 assign {
+    es_fw_or_bw     ,                                               //371:371
     es_imm_j        ,                                               //370:351
     es_inst_jal     ,                                               //350:350
     es_inst_beq     ,                                               //349:349
@@ -241,17 +243,25 @@ wire beq_judge  = (es_rs1_value == es_rs2_value);
 wire blt_judge  = ($signed(es_rs1_value) < $signed(es_rs2_value));
 wire bltu_judge = (es_rs1_value < es_rs2_value);
 
-// Branch taken?
-assign es_br_taken = (
+// Actual branch result
+wire es_actual_taken = (
     (es_inst_beq  & beq_judge)   |
     (es_inst_bne  & !beq_judge)  |
     (es_inst_blt  & blt_judge)   |
     (es_inst_bltu & bltu_judge)  |
     (es_inst_bge  & !blt_judge)  |
-    (es_inst_bgeu & !bltu_judge) |
-    es_inst_jal                  |
-    es_inst_jalr
-) & es_valid & !ws_ex & !ws_mret;
+    (es_inst_bgeu & !bltu_judge)
+);
+
+// Mispredict detection
+// es_fw_or_bw: 1=forward(predict NOT taken), 0=backward(predict TAKEN)
+wire es_predicted_taken = ~es_fw_or_bw;
+wire es_is_branch = es_inst_beq | es_inst_bne | es_inst_blt | es_inst_bge | es_inst_bltu | es_inst_bgeu;
+wire es_mispredict = es_is_branch && (es_actual_taken != es_predicted_taken);
+
+// Only redirect on mispredict or unconditional jumps (JAL/JALR are never predicted)
+assign es_br_taken = (es_mispredict | es_inst_jal | es_inst_jalr)
+                   & es_valid & !ws_ex & !ws_mret;
 
 assign br_stall = es_br_taken;
 
@@ -260,9 +270,12 @@ wire [31:0] br_b_target = $signed({es_imm, 1'b0}) + $signed(es_pc);
 wire [31:0] br_j_target = $signed({es_imm_j, 1'b0}) + $signed(es_pc);
 wire [31:0] jalr_target = ($signed({{20{es_imm[11]}}, es_imm}) + $signed(es_rs1_value)) & ~32'h1;
 
-wire [31:0] es_br_target = es_inst_jal  ? br_j_target :
-                           es_inst_jalr ? jalr_target  :
-                                          br_b_target  ;
+// Correct PC for mispredicted branches
+wire [31:0] es_correct_pc = es_actual_taken ? br_b_target : (es_pc + 32'd4);
+
+wire [31:0] es_br_target = es_inst_jal  ? br_j_target  :
+                           es_inst_jalr ? jalr_target   :
+                                          es_correct_pc ;
 
 assign br_bus = {es_br_taken, es_br_target};
 

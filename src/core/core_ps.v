@@ -74,11 +74,12 @@ assign {
 } = br_bus;
 
 wire new_pc_judge;
-// Branch prediction disabled — branch resolution is now in EXE stage
-assign new_pc_judge = 1'b0; // was: inst_b_type
+// Branch prediction restored — FS predicts backward branches as taken
+assign new_pc_judge = inst_b_type;
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           br_taken                  ? br_target :
+                          (new_pc_judge)            ? new_pc    :
                           seq_pc;
 
 //-------------------------------------------------------------
