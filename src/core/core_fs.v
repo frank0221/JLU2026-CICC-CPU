@@ -67,26 +67,23 @@ reg                   fs_valid           ;
 wire                  fs_ready_go        ;
 
 //-------------------------------------------------------------
-// BRAM pipelined fetch: 1 IPC throughput
+// BRAM fetch with inst_arrived + prefetch optimization
 //-------------------------------------------------------------
-// inst_valid: tracks whether BRAM output is valid for current FS PC.
-// Key insight: BRAM data appears 1 cycle after address is presented.
-// - On flush (branch/exception): reset to 0, wait 1 cycle for new data.
-// - On normal flow: stays 1! PS sent address last cycle, data is ready.
-// - On stall (ds_allowin=0): stays 1, BRAM address unchanged, output stable.
-reg                   inst_valid         ;
+// inst_arrived: tracks BRAM read latency (1 cycle after new PC)
+// When a new PC enters FS, BRAM needs 1 cycle to produce data.
+// inst_arrived goes 0->1 to track this.
+reg                   inst_arrived       ;
 
 always @(posedge clk) begin
     if (reset)
-        inst_valid <= 1'b0;
-    else if (br_stall || ws_ex || ws_mret)
-        inst_valid <= 1'b0;           // Flush: new PC sent, wait 1 cycle
-    else if (!inst_valid && fs_valid)
-        inst_valid <= 1'b1;           // BRAM data just arrived (1 cycle after address)
-    // else: inst_valid stays 1 (normal flow or stall — no reset!)
+        inst_arrived <= 1'b0;
+    else if (fs_allowin && ps_to_fs_valid)
+        inst_arrived <= 1'b0;   // New PC entered, wait for BRAM
+    else if (fs_valid && !inst_arrived)
+        inst_arrived <= 1'b1;   // BRAM data arrived
 end
 
-assign fs_ready_go      = inst_valid && !br_stall;
+assign fs_ready_go      = inst_arrived && !br_stall;
 assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall;
 assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
 
@@ -108,11 +105,20 @@ assign fs_epc           = ps_epc;
 assign fs_excode        = ps_excode;
 assign fs_ex            = ps_ex && fs_valid;
 //-------------------------------------------------------------
-// inst ram — use BRAM output directly (no extra latch!)
+// inst ram - latch BRAM data when it arrives
 //-------------------------------------------------------------
-assign fs_inst = inst_sram_rdata;
+reg     [  31: 0]     fs_inst_r          ;
 
-assign inst_b_type = (inst_sram_rdata[6:0] == 7'b1100011) ? 1 : 0;
+always @(posedge clk) begin
+    if (reset)
+        fs_inst_r <= 32'b0;
+    else if (fs_valid && !inst_arrived)
+        fs_inst_r <= inst_sram_rdata;   // BRAM data just arrived, latch
+end
+
+assign fs_inst = fs_inst_r;
+
+assign inst_b_type = (fs_inst_r[6:0] == 7'b1100011) ? 1 : 0;
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
@@ -137,7 +143,7 @@ assign bht_predict_taken = bht_counter[1];
 assign predict_taken = ~bht_predict_taken;
 
 // Branch target from instruction bits
-wire [11:0] br_imm = {inst_sram_rdata[31], inst_sram_rdata[7], inst_sram_rdata[30:25], inst_sram_rdata[11:8]};
+wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
 wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
 assign pc_next = (inst_b_type && bht_predict_taken) ? (fs_pc + br_offset) : (fs_pc + 32'd4);
 
