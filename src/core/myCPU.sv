@@ -52,6 +52,9 @@ wire    [`WS_TO_CSR_BUS_WD -1:0]    ws_to_csr_bus      ;
 wire    [`ES_FWD_BLK_BUS_WD -1:0]   es_fwd_blk_bus     ;
 wire    [`MS_FWD_BLK_BUS_WD -1:0]   ms_fwd_blk_bus     ;
 wire                                 es_br_taken        ;
+wire                                 bht_update_en      ;
+wire [5:0]                           bht_update_idx     ;
+wire                                 bht_update_taken   ;
 wire [31:0] pc_next;
 wire        inst_b_type;
 wire        pre_taken;
@@ -102,9 +105,11 @@ if_stage if_stage(
     // inst sram interface
     .inst_sram_rdata(irom_data),//i,32
     .pc_next(pc_next),
-    .inst_b_type(inst_b_type)
-    //.predict_taken(pre_taken)
-    //.flush(flush)
+    .inst_b_type(inst_b_type),
+    // BHT update from EXE
+    .bht_update_en   (bht_update_en   ),
+    .bht_update_idx  (bht_update_idx  ),
+    .bht_update_taken(bht_update_taken)
 );
 wire flush;
 wire [31:0] flush_target;
@@ -157,6 +162,10 @@ exe_stage exe_stage(
     .br_bus         (br_bus         ),
     .br_stall       (br_stall       ),
     .es_br_taken    (es_br_taken    ),
+    // BHT update
+    .bht_update_en   (bht_update_en   ),
+    .bht_update_idx  (bht_update_idx  ),
+    .bht_update_taken(bht_update_taken),
     // data sram interface
     .data_sram_wen   (perip_wen   ),
     .data_sram_mask  (perip_mask  ),

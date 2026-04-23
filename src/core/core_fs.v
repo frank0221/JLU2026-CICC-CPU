@@ -20,9 +20,11 @@ module if_stage(
     // IROM interface
     input      [  31: 0]     inst_sram_rdata     ,
     output     [  31: 0]     pc_next             ,
-    output                   inst_b_type         
-    //input                    flush
-    //output                   predict_taken
+    output                   inst_b_type         ,
+    // BHT update from EXE
+    input                    bht_update_en       ,
+    input      [   5: 0]     bht_update_idx      ,
+    input                    bht_update_taken
 );
 
 //-------------------------------------------------------------
@@ -120,22 +122,45 @@ end
 // 输出
 assign fs_inst = fs_inst_r;
 
+assign inst_b_type = (fs_inst_r[6:0] == 7'b1100011) ? 1 : 0;
+
+//-------------------------------------------------------------
+// 2-bit BHT dynamic branch prediction
+//-------------------------------------------------------------
+wire [1:0] bht_counter;
+wire       bht_predict_taken;
+
+branch_history_table u_bht(
+    .clk           (clk              ),
+    .reset         (reset            ),
+    .rd_idx        (fs_pc[7:2]       ),
+    .rd_counter    (bht_counter      ),
+    .wr_en         (bht_update_en    ),
+    .wr_idx        (bht_update_idx   ),
+    .wr_taken      (bht_update_taken )
+);
+
+// BHT prediction: MSB=1 → predict taken
+assign bht_predict_taken = bht_counter[1];
+
+// predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
+// fw_or_bw polarity: 1 = predict NOT taken, 0 = predict TAKEN
+assign predict_taken = ~bht_predict_taken;
+
+// Branch target from instruction (reuse existing module)
 wire [31:0] branch_pc;
-
-assign      inst_b_type = (fs_inst_r[6:0] == 7'b1100011) ? 1 : 0 ;
-
-//wire predict_taken;
-
 branch_predict branch_predict1(
     .pc(fs_pc),
     .dest_inst(fs_inst_r),
     .inst_b_type(inst_b_type),
     .predict_pc(branch_pc),
-    .fw_or_bw(predict_taken)
+    .fw_or_bw()  // unused — replaced by BHT
 );
 
-
-assign pc_next = branch_pc ;
+// Override predict_pc: use BHT direction with computed target
+wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
+wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
+assign pc_next = (inst_b_type && bht_predict_taken) ? (fs_pc + br_offset) : (fs_pc + 32'd4);
 
 endmodule
 
