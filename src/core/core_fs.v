@@ -96,15 +96,23 @@ assign fs_epc           = ps_epc;
 assign fs_excode        = ps_excode;
 assign fs_ex            = ps_ex && fs_valid;
 //-------------------------------------------------------------
-// inst ram — use BRAM output directly (no extra latching)
+// inst ram — distributed IROM: latch on clock edge
 //-------------------------------------------------------------
-wire    [  31: 0]     fs_inst_w          ;
-assign fs_inst_w = inst_sram_rdata;
+// IROM is combinational read. When PS advances, IROM output changes
+// immediately. Must latch instruction when PS hands off to FS.
+reg     [  31: 0]     fs_inst_r          ;
+
+always @(posedge clk) begin
+    if (reset)
+        fs_inst_r <= 32'b0;
+    else if (ps_to_fs_valid && fs_allowin)
+        fs_inst_r <= inst_sram_rdata;
+end
 
 // 输出
-assign fs_inst = fs_inst_w;
+assign fs_inst = fs_inst_r;
 
-assign inst_b_type = fs_valid && (fs_inst_w[6:0] == 7'b1100011);
+assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011);
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
@@ -133,14 +141,14 @@ assign predict_taken = ~bht_predict_taken;
 wire [31:0] branch_pc;
 branch_predict branch_predict1(
     .pc(fs_pc),
-    .dest_inst(fs_inst_w),
+    .dest_inst(fs_inst_r),
     .inst_b_type(inst_b_type),
     .predict_pc(branch_pc),
     .fw_or_bw()  // unused — replaced by BHT
 );
 
 // Override predict_pc: use BHT direction with computed target
-wire [11:0] br_imm = {fs_inst_w[31], fs_inst_w[7], fs_inst_w[30:25], fs_inst_w[11:8]};
+wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
 wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
 assign pc_next = (inst_b_type && bht_predict_taken) ? (fs_pc + br_offset) : (fs_pc + 32'd4);
 
