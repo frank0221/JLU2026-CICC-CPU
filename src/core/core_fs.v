@@ -67,24 +67,14 @@ reg                   fs_valid           ;
 wire                  fs_ready_go        ;
 
 //-------------------------------------------------------------
-// BRAM two-stage fetch: inst_arrived tracks BRAM read latency
+// BRAM fetch: use registered output directly (1 IPC)
 //-------------------------------------------------------------
-// When PS hands off a new PC (ps_to_fs_valid && fs_allowin),
-// BRAM address is latched on the rising edge. Data appears on
-// the NEXT rising edge. inst_arrived tracks this 1-cycle delay.
-reg                   inst_arrived       ;
+// BRAM address is latched on rising edge, data output is a
+// registered output available after Tco. When FS is stalled
+// (ds_allowin=0), PS doesn't advance, BRAM address is unchanged,
+// so output remains valid. No need for inst_arrived!
 
-always @(posedge clk) begin
-    if (reset)
-        inst_arrived <= 1'b0;
-    else if (fs_allowin && ps_to_fs_valid)
-        inst_arrived <= 1'b0;   // 新 PC 刚进来，数据还没到
-    else if (fs_valid && !inst_arrived)
-        inst_arrived <= 1'b1;   // 下一拍 BRAM 数据到达
-end
-
-// fs_ready_go: 必须等 BRAM 数据到达后才能向 DS 传递
-assign fs_ready_go      = inst_arrived && !br_stall;
+assign fs_ready_go      = !br_stall;
 assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall;
 assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
 
@@ -106,21 +96,13 @@ assign fs_epc           = ps_epc;
 assign fs_excode        = ps_excode;
 assign fs_ex            = ps_ex && fs_valid;
 //-------------------------------------------------------------
-// inst ram — BRAM synchronous read latch
+// inst ram — use BRAM output directly (no extra latching)
 //-------------------------------------------------------------
-reg     [  31: 0]     fs_inst_r          ;
-
-// 在 inst_arrived 的上升沿（即 BRAM 数据刚到的那一拍）锁存指令
-// 一旦锁存后保持不变，直到下一条指令到达
-always @(posedge clk) begin
-    if (reset)
-        fs_inst_r <= 32'b0;
-    else if (fs_valid && !inst_arrived)
-        fs_inst_r <= inst_sram_rdata;   // BRAM 数据刚到，锁存
-end
+wire    [  31: 0]     fs_inst_w          ;
+assign fs_inst_w = inst_sram_rdata;
 
 // 输出
-assign fs_inst = fs_inst_r;
+assign fs_inst = fs_inst_w;
 
 assign inst_b_type = (fs_inst_r[6:0] == 7'b1100011) ? 1 : 0;
 
@@ -151,14 +133,14 @@ assign predict_taken = ~bht_predict_taken;
 wire [31:0] branch_pc;
 branch_predict branch_predict1(
     .pc(fs_pc),
-    .dest_inst(fs_inst_r),
+    .dest_inst(fs_inst_w),
     .inst_b_type(inst_b_type),
     .predict_pc(branch_pc),
     .fw_or_bw()  // unused — replaced by BHT
 );
 
 // Override predict_pc: use BHT direction with computed target
-wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
+wire [11:0] br_imm = {fs_inst_w[31], fs_inst_w[7], fs_inst_w[30:25], fs_inst_w[11:8]};
 wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
 assign pc_next = (inst_b_type && bht_predict_taken) ? (fs_pc + br_offset) : (fs_pc + 32'd4);
 
