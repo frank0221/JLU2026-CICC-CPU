@@ -104,7 +104,7 @@ assign fs_inst_w = inst_sram_rdata;
 // 输出
 assign fs_inst = fs_inst_w;
 
-assign inst_b_type = (fs_inst_r[6:0] == 7'b1100011) ? 1 : 0;
+assign inst_b_type = (fs_inst_w[6:0] == 7'b1100011) ? 1 : 0;
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
