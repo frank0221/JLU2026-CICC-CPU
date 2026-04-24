@@ -90,8 +90,8 @@ assign {
 
 // to es — expanded for branch-in-EXE + prediction
 assign ds_to_es_bus                 = {
-    fw_or_bw     ,                                                  //371:371 (branch prediction)
-    imm_j        ,                                                  //370:351 (20 bits)
+    fw_or_bw     ,                                                  //383:383 (branch prediction)
+    br_b_target  ,                                                  //382:351 (32 bits, pre-computed)
     inst_jal     ,                                                  //350:350
     inst_beq     ,                                                  //349:349
     inst_bne     ,                                                  //348:348
@@ -206,6 +206,10 @@ assign imm_s            = {ds_inst[31:25],ds_inst[11:7]};
 assign imm_b            = {ds_inst[31:31],ds_inst[7:7],ds_inst[30:25],ds_inst[11:8]};
 assign imm_j            = {ds_inst[31],ds_inst[19:12],ds_inst[20],ds_inst[30:21]};
 assign zimm             = ds_inst[19:15];
+
+// Pre-compute branch target in DS to remove adder from EXE critical path
+wire [31:0] br_b_offset = {{19{imm_b[11]}}, imm_b, 1'b0};
+wire [31:0] br_b_target = ds_pc + br_b_offset;
 
 // arithmetic inst
 wire                  inst_add           ;

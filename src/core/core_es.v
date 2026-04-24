@@ -92,12 +92,12 @@ wire                  es_inst_blt        ;
 wire                  es_inst_bge        ;
 wire                  es_inst_bltu       ;
 wire                  es_inst_bgeu       ;
-wire    [  19: 0]     es_imm_j           ;
+wire    [  31: 0]     es_br_b_target     ;  // pre-computed in DS
 wire                  es_fw_or_bw        ;
 
 assign {
-    es_fw_or_bw     ,                                               //371:371
-    es_imm_j        ,                                               //370:351
+    es_fw_or_bw     ,                                               //383:383
+    es_br_b_target  ,                                               //382:351
     es_inst_jal     ,                                               //350:350
     es_inst_beq     ,                                               //349:349
     es_inst_bne     ,                                               //348:348
@@ -280,14 +280,12 @@ assign es_br_taken = (es_mispredict | es_inst_jalr)
 
 assign br_stall = es_br_taken;
 
-// Branch target calculation (JAL removed — handled in FS)
-wire [31:0] br_b_offset = {{19{es_imm[11]}}, es_imm, 1'b0};
+// Branch target calculation (JAL in FS, br_b_target pre-computed in DS)
 wire [31:0] jalr_offset = {{20{es_imm[11]}}, es_imm};
-wire [31:0] br_b_target = es_pc + br_b_offset;
 wire [31:0] jalr_target = (es_rs1_value + jalr_offset) & ~32'h1;
 
-// Correct PC for mispredicted branches
-wire [31:0] es_correct_pc = es_actual_taken_redirect ? br_b_target : (es_pc + 32'd4);
+// Correct PC for mispredicted branches (es_br_b_target from DS, no adder!)
+wire [31:0] es_correct_pc = es_actual_taken_redirect ? es_br_b_target : (es_pc + 32'd4);
 
 // Branch target: only JALR and mispredict need targets now
 wire [31:0] es_br_target = es_inst_jalr ? jalr_target : es_correct_pc;
