@@ -159,3 +159,23 @@ set_property IOSTANDARD LVCMOS18 [get_ports { virtual_seg[30] }]
 # ==============================================================================
 set_false_path -from [get_clocks clk_out1_pll] -to [get_clocks clk_out2_pll]
 set_false_path -from [get_clocks clk_out2_pll] -to [get_clocks clk_out1_pll]
+
+# ==============================================================================
+# Timing-oriented floorplanning
+# Tighten the remaining front-end hot path:
+#   if_stage/u_bht -> if_stage/fs_inst_r_reg[*]
+# Keep IF local and let EXE place separately so the placer does not over-pack
+# unrelated logic into the same slice region.
+# ==============================================================================
+create_pblock pblock_if_hot
+add_cells_to_pblock [get_pblocks pblock_if_hot] [get_cells -quiet [list \
+    student_top_inst/Core_cpu/pre_if_stage \
+    student_top_inst/Core_cpu/if_stage \
+]]
+resize_pblock [get_pblocks pblock_if_hot] -add {SLICE_X42Y166:SLICE_X74Y188}
+
+create_pblock pblock_exe_stage
+add_cells_to_pblock [get_pblocks pblock_exe_stage] [get_cells -quiet [list \
+    student_top_inst/Core_cpu/exe_stage \
+]]
+resize_pblock [get_pblocks pblock_exe_stage] -add {SLICE_X34Y150:SLICE_X62Y182}

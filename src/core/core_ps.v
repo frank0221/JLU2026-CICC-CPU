@@ -73,8 +73,8 @@ assign {
     br_target
 } = br_bus;
 
-wire new_pc_judge;
 // Branch prediction restored — FS predicts backward branches as taken
+wire new_pc_judge;
 assign new_pc_judge = inst_b_type;
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :

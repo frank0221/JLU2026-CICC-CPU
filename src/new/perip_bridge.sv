@@ -27,7 +27,6 @@ module perip_bridge(
     input  logic [31:0]  perip_addr			,
     input  logic [31:0]  perip_wdata		,
     input  logic         perip_wen			,
-	input  logic [1:0]	 perip_mask			,
     output logic [31:0]  perip_rdata		,
 
     input  logic [63:0]  virtual_sw_input	,
@@ -36,8 +35,6 @@ module perip_bridge(
 	output logic [39:0]  virtual_seg_output	,
     output logic [31:0]  virtual_led_output
 );
-    localparam DRAM_ADDR_START = 32'h8010_0000;
-    localparam DRAM_ADDR_END   = 32'h8013_FFFF;
     localparam SW0_ADDR  = 32'h8020_0000;  // sw[31:0]
     localparam SW1_ADDR  = 32'h8020_0004;  // sw[63:32]
     localparam KEY_ADDR  = 32'h8020_0010;  // key[7:0]
@@ -46,11 +43,10 @@ module perip_bridge(
     localparam CNT_ADDR  = 32'h8020_0050;  // counter
 
     logic [31:0] LED;
-    logic [31:0] seg_wdata, cnt_rdata, mmio_rdata, dram_rdata;
+    logic [31:0] seg_wdata, cnt_rdata, mmio_rdata;
     logic [39:0] seg_output;
     logic        cnt_enable_cpu;
 
-    // we don't care perip_mask in LED, SEG, SW & KEY, only care in DRAM
     // write process
     always_ff @(posedge clk) begin
         if (rst) begin
@@ -98,18 +94,6 @@ module perip_bridge(
     assign seg_output[17] = 0;
     assign seg_output[27] = 0;
     assign seg_output[37] = 0;
-    
-
-    // dram rw
-    dram_driver dram_driver_inst (
-        .clk				(clk),
-        .perip_addr			(perip_addr[17:0]),
-        .perip_wdata		(perip_wdata),
-        .perip_mask			(perip_mask),
-        .dram_wen 			(perip_wen & (perip_addr >= DRAM_ADDR_START && perip_addr < DRAM_ADDR_END)),
-        .perip_rdata		(dram_rdata)
-    );
-
     // counter rw
     counter counter_inst (
         .cpu_clk            (clk),
@@ -119,30 +103,22 @@ module perip_bridge(
         .perip_rdata		(cnt_rdata)
     );
 
-    // BRAM read data arrives 1 cycle after address is sent.
-    // MMIO reads are combinational, but perip_rdata goes to MEM stage,
-    // so we must also delay the MMIO address matching by 1 cycle.
-    logic dram_rd_valid_r;
-    logic mmio_rd_valid_r;
+    // MMIO reads are registered to match CPU MEM-stage timing.
     logic [31:0] perip_addr_r;  // address from previous cycle
     logic [31:0] mmio_rdata_r;  // MMIO read data registered
     logic [31:0] cnt_rdata_r;   // counter read data registered
 
     always_ff @(posedge clk) begin
-        dram_rd_valid_r <= (perip_addr >= DRAM_ADDR_START && perip_addr < DRAM_ADDR_END) && ~perip_wen;
-        mmio_rd_valid_r <= ~(perip_addr >= DRAM_ADDR_START && perip_addr < DRAM_ADDR_END) && ~perip_wen;
         perip_addr_r    <= perip_addr;
         mmio_rdata_r    <= mmio_rdata;
         cnt_rdata_r     <= cnt_rdata;
     end
 
-    // All reads now use delayed (registered) signals to match MEM stage timing
-    assign perip_rdata = dram_rd_valid_r ? dram_rdata :
-                        {32{perip_addr_r == SW0_ADDR}} & mmio_rdata_r |
-                        {32{perip_addr_r == SW1_ADDR}} & mmio_rdata_r |
-                        {32{perip_addr_r == KEY_ADDR}} & mmio_rdata_r |
-                        {32{perip_addr_r == SEG_ADDR}} & mmio_rdata_r |
-                        {32{perip_addr_r == CNT_ADDR}} & cnt_rdata_r;
+    assign perip_rdata = {32{perip_addr_r == SW0_ADDR}} & mmio_rdata_r |
+                         {32{perip_addr_r == SW1_ADDR}} & mmio_rdata_r |
+                         {32{perip_addr_r == KEY_ADDR}} & mmio_rdata_r |
+                         {32{perip_addr_r == SEG_ADDR}} & mmio_rdata_r |
+                         {32{perip_addr_r == CNT_ADDR}} & cnt_rdata_r;
     
     assign virtual_led_output = LED;
     assign virtual_seg_output = seg_output;

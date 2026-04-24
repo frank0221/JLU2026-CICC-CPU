@@ -8,13 +8,12 @@ module myCPU (
     output logic [31:0] irom_addr,             
     input logic [31:0] irom_data,   
 
-    // Interface to DRAM
-    output logic [31:0] perip_addr,     
-    output logic perip_wen,             // 1:write, 0:read or nop
-    // output logic [1:0] perip_mask,      // 00: r/w 1 byte, 01: r/w 2 byte, 10: r/w 4 byte, 
-    output logic [31:0] perip_wdata,    
-    output logic [1:0] perip_mask,
-    input logic [31:0] perip_rdata
+    // Interface to MMIO
+    output logic [31:0] perip_addr,
+    output logic        perip_wen,
+    output logic [31:0] perip_wdata,
+    output logic [3:0]  perip_wstrb,
+    input  logic [31:0] perip_rdata
 
 );
 
@@ -58,6 +57,42 @@ wire                                 bht_update_taken   ;
 wire [31:0] pc_next;
 wire        inst_b_type;
 wire        pre_taken;
+wire [31:0] data_sram_addr;
+wire        data_sram_wen;
+wire [31:0] data_sram_wdata;
+wire [3:0]  data_sram_wstrb;
+logic [31:0] data_sram_rdata;
+logic [31:0] dram_rdata;
+logic        is_dram_addr;
+logic        dram_rd_valid_r;
+logic        mmio_rd_valid_r;
+
+localparam logic [31:0] DRAM_ADDR_START = 32'h8010_0000;
+localparam logic [13:0] DRAM_ADDR_TAG   = DRAM_ADDR_START[31:18];
+
+assign is_dram_addr = (data_sram_addr[31:18] == DRAM_ADDR_TAG);
+assign perip_addr   = data_sram_addr;
+assign perip_wen    = data_sram_wen & ~is_dram_addr;
+assign perip_wdata  = data_sram_wdata;
+assign perip_wstrb  = data_sram_wstrb;
+
+always_ff @(posedge clk) begin
+    dram_rd_valid_r <= is_dram_addr && ~data_sram_wen;
+    mmio_rd_valid_r <= ~is_dram_addr && ~data_sram_wen;
+end
+
+assign data_sram_rdata = dram_rd_valid_r ? dram_rdata :
+                         mmio_rd_valid_r ? perip_rdata :
+                                           32'b0;
+
+dram_driver dram_inst (
+    .clk         (clk),
+    .perip_addr  (data_sram_addr[17:0]),
+    .perip_wdata (data_sram_wdata),
+    .perip_wstrb (data_sram_wstrb),
+    .dram_wen    (data_sram_wen & is_dram_addr),
+    .perip_rdata (dram_rdata)
+);
 
 // PIF stage
 pre_if_stage pre_if_stage(
@@ -167,10 +202,10 @@ exe_stage exe_stage(
     .bht_update_idx  (bht_update_idx  ),
     .bht_update_taken(bht_update_taken),
     // data sram interface
-    .data_sram_wen   (perip_wen   ),
-    .data_sram_mask  (perip_mask  ),
-    .data_sram_addr (perip_addr ),
-    .data_sram_wdata(perip_wdata)
+    .data_sram_wen   (data_sram_wen   ),
+    .data_sram_wstrb (data_sram_wstrb ),
+    .data_sram_addr  (data_sram_addr  ),
+    .data_sram_wdata (data_sram_wdata )
 );
 // MEM stage
 mem_stage mem_stage(
@@ -190,8 +225,8 @@ mem_stage mem_stage(
     .ws_mret        (ws_mret        ),
     // forward & block
     .ms_fwd_blk_bus (ms_fwd_blk_bus),
-    // data sram read data - direct from BRAM (1 cycle after EXE sends address)
-    .data_sram_rdata(perip_rdata)
+    // data sram read data - DRAM is local, MMIO readback stays external
+    .data_sram_rdata(data_sram_rdata)
     //.ms_st_addr(es_st_addr)
 );
 // WB stage

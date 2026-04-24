@@ -9,7 +9,7 @@
     `define FS_TO_DS_BUS_WD     130  
     `define DS_TO_ES_BUS_WD     372  //modify: +1 for fw_or_bw (branch prediction)
     `define ES_TO_MS_BUS_WD     221
-    `define MS_TO_WS_BUS_WD     218  
+    `define MS_TO_WS_BUS_WD     257  
     `define WS_TO_RF_BUS_WD     41
     `define ES_FWD_BLK_BUS_WD   42
     `define MS_FWD_BLK_BUS_WD   42      //modify: +1 for ms_blk_valid

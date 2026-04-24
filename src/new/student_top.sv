@@ -44,7 +44,8 @@ module student_top#(
     // perip
     logic [31:0] perip_addr, perip_wdata, perip_rdata;
     logic perip_wen;
-    logic [1:0] perip_mask;
+    logic [3:0] perip_wstrb;
+    logic [31:0] mmio_rdata;
 
     // 16KB = 2^12 * 32bit
     assign inst_addr = pc[13:2];
@@ -60,7 +61,7 @@ module student_top#(
               // Interface to DRAM & periphera
               .perip_addr         (perip_addr),
               .perip_wen          (perip_wen),
-              .perip_mask         (perip_mask),
+              .perip_wstrb        (perip_wstrb),
               .perip_wdata        (perip_wdata),
               .perip_rdata        (perip_rdata)
           );
@@ -77,12 +78,13 @@ module student_top#(
                      .perip_addr			(perip_addr),
                      .perip_wdata		(perip_wdata),
                      .perip_wen			(perip_wen),
-                     .perip_mask			(perip_mask),
-                     .perip_rdata		(perip_rdata),
+                     .perip_rdata		(mmio_rdata),
                      .virtual_sw_input	(virtual_sw),
                      .virtual_key_input	(virtual_key),
                      .virtual_seg_output	(virtual_seg),
                      .virtual_led_output (virtual_led)
                  );
+
+    assign perip_rdata = mmio_rdata;
 
 endmodule

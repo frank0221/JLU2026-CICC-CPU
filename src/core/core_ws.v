@@ -27,11 +27,19 @@ module wb_stage(
 //-------------------------------------------------------------
 //from ms
 reg     [`MS_TO_WS_BUS_WD -1:0]     ms_to_ws_bus_r     ;
+wire    [  31: 0]     ws_mem_raw         ;
+wire    [   1: 0]     ws_ld_addr         ;
+wire                  ws_inst_lw         ;
+wire                  ws_inst_lh         ;
+wire                  ws_inst_lhu        ;
+wire                  ws_inst_lb         ;
+wire                  ws_inst_lbu        ;
 wire                  ws_csr_op          ;
 wire    [   3: 0]     ws_gpr_strb        ;
 wire    [   4: 0]     ws_dest            ;
 wire    [  11: 0]     ws_csr_addr        ;
 wire    [  31: 0]     ws_result          ;
+wire    [  31: 0]     ws_result_final    ;
 wire    [  31: 0]     ws_pc              ;
 wire    [  31: 0]     ws_einst           ;
 wire    [  31: 0]     ws_csr_wdata       ;
@@ -43,6 +51,13 @@ wire                  ws_ebreak          ;
 wire                  ws_ecall           ;
 
 assign {
+    ws_mem_raw  ,                                                   //256:225
+    ws_ld_addr  ,                                                   //224:223
+    ws_inst_lw  ,                                                   //222:222
+    ws_inst_lh  ,                                                   //221:221
+    ws_inst_lhu ,                                                   //220:220
+    ws_inst_lb  ,                                                   //219:219
+    ws_inst_lbu ,                                                   //218:218
     ws_einst    ,                                                   //217:186
     ws_ebreak   ,                                                   //185:185
     ws_ecall    ,                                                   //184:184
@@ -70,13 +85,28 @@ wire                  ws_ready_go        ;
 
 assign rf_we            = ws_gpr_strb & {4{ws_valid}};
 assign rf_waddr         = ws_dest;
-assign rf_wdata         = ws_result;
+assign rf_wdata         = ws_result_final;
 
 assign ws_to_rf_bus = {
     rf_we,                                                          //40:37
     rf_waddr,                                                       //36:32
     rf_wdata                                                        //31:0
 };
+
+wire [7:0]  ws_raw_byte     = (ws_ld_addr == 2'b00) ? ws_mem_raw[ 7: 0] :
+                              (ws_ld_addr == 2'b01) ? ws_mem_raw[15: 8] :
+                              (ws_ld_addr == 2'b10) ? ws_mem_raw[23:16] :
+                                                      ws_mem_raw[31:24] ;
+
+wire [15:0] ws_raw_halfword = ws_ld_addr[1] ? ws_mem_raw[31:16]
+                                            : ws_mem_raw[15: 0] ;
+
+assign ws_result_final = ws_inst_lw  ? ws_mem_raw :
+                         ws_inst_lhu ? {16'b0, ws_raw_halfword} :
+                         ws_inst_lh  ? {{16{ws_raw_halfword[15]}}, ws_raw_halfword} :
+                         ws_inst_lbu ? {24'b0, ws_raw_byte} :
+                         ws_inst_lb  ? {{24{ws_raw_byte[7]}}, ws_raw_byte} :
+                                       ws_result;
 
 assign ws_ready_go      = 1'b1;
 assign ws_allowin       = !ws_valid || ws_ready_go;

@@ -40,7 +40,6 @@ wire    [  11: 0]     ms_csr_addr        ;
 wire    [  31: 0]     ms_exe_result      ;
 wire    [  31: 0]     ms_pc              ;
 wire    [  31: 0]     ms_einst           ;
-wire    [  31: 0]     ms_mem_res         ;
 wire    [  31: 0]     ms_csr_wdata       ;
 wire                  es_ex              ;
 wire    [  31: 0]     es_excode          ;
@@ -88,11 +87,17 @@ wire                  ms_mret            ;
 wire    [  31: 0]     ms_excode          ;
 wire    [  31: 0]     ms_epc             ;
 
-assign ms_result        = ms_res_from_mem ? ms_mem_res :
-                                            ms_exe_result;
+assign ms_result        = ms_exe_result;
 assign ms_gpr_strb = {4{ms_gpr_we}};
 
 assign ms_to_ws_bus = {
+    ms_data_sram_rdata,                                               //256:225
+    ms_ld_addr      ,                                                 //224:223
+    ms_inst_lw      ,                                                 //222:222
+    ms_inst_lh      ,                                                 //221:221
+    ms_inst_lhu     ,                                                 //220:220
+    ms_inst_lb      ,                                                 //219:219
+    ms_inst_lbu     ,                                                 //218:218
     ms_einst        ,                                               //217:186
     ms_ebreak   ,                                                   //185:185
     ms_ecall    ,                                                   //184:184
@@ -177,26 +182,5 @@ assign ms_epc           = es_epc;
 //-------------------------------------------------------------
 wire    [   1: 0]     ms_ld_addr         ;
 assign ms_ld_addr       = ms_exe_result[1:0];
-
-//wire    [  31: 0]     ms_lw_data         ;
-//wire    [  15: 0]     ms_lh_data         ;
-//wire    [   7: 0]     ms_lb_data         ;
-
-// Byte lane selection based on address offset
-// BRAM returns full 32-bit word; we select byte/halfword based on ms_ld_addr
-wire [7:0]  ms_raw_byte     = (ms_ld_addr == 2'b00) ? ms_data_sram_rdata[ 7: 0] :
-                              (ms_ld_addr == 2'b01) ? ms_data_sram_rdata[15: 8] :
-                              (ms_ld_addr == 2'b10) ? ms_data_sram_rdata[23:16] :
-                                                      ms_data_sram_rdata[31:24] ;
-
-wire [15:0] ms_raw_halfword = ms_ld_addr[1] ? ms_data_sram_rdata[31:16] 
-                                            : ms_data_sram_rdata[15: 0] ;
-
-assign ms_mem_res = ms_inst_lw  ? ms_data_sram_rdata :                             // lw: full word
-                    ms_inst_lhu ? {16'b0, ms_raw_halfword} :                       // lhu: zero-extend halfword
-                    ms_inst_lh  ? {{16{ms_raw_halfword[15]}}, ms_raw_halfword} :   // lh: sign-extend halfword
-                    ms_inst_lbu ? {24'b0, ms_raw_byte} :                           // lbu: zero-extend byte
-                    ms_inst_lb  ? {{24{ms_raw_byte[7]}}, ms_raw_byte} :            // lb: sign-extend byte
-                                  32'b0;
 
 endmodule

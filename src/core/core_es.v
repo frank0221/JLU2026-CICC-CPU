@@ -27,7 +27,7 @@ module exe_stage(
     output                                   bht_update_taken    ,
     // DRAM interface
     output                   data_sram_wen        ,
-    output     [   1: 0]     data_sram_mask      ,
+    output     [   3: 0]     data_sram_wstrb     ,
     output     [  31: 0]     data_sram_addr      ,
     output     [  31: 0]     data_sram_wdata     
 );
@@ -77,6 +77,7 @@ wire    [  31: 0]     es_alu_rs1         ;
 wire    [  31: 0]     es_alu_rs2         ;
 wire    [  31: 0]     es_alu_result      ;
 wire    [  31: 0]     es_exe_result      ;
+wire    [  31: 0]     es_mem_addr        ;
 wire                  overflow           ;
 
 wire                  es_inst_jl         ;
@@ -205,6 +206,7 @@ assign es_alu_rs2      =  es_rs2_is_imm   ? {{20{es_imm[11]}}, es_imm[11:0]} :
 assign es_exe_result    = es_csr_op ? es_csr_rdata   : 
                           es_inst_jl ? es_pc + 32'd4 :
                           es_alu_result;
+assign es_mem_addr      = es_rs1_value + {{20{es_imm[11]}}, es_imm};
 //-------------------------------------------------------------
 // alu
 //-------------------------------------------------------------
@@ -294,10 +296,10 @@ assign bht_update_taken = es_actual_taken;
 wire                  es_w_addr_error    ;//lw and sw
 wire                  es_h_addr_error    ;//lh and lhu and sh
 assign es_w_addr_error  = (es_res_from_mem || es_mem_we) &&
-                          (es_alu_result[1:0] != 2'b0) && 
+                          (es_mem_addr[1:0] != 2'b0) && 
                           (es_inst_lw || es_inst_sw);
 assign es_h_addr_error  = (es_res_from_mem || es_mem_we) &&
-                          (es_alu_result[0] != 1'b0) && 
+                          (es_mem_addr[0] != 1'b0) && 
                           (es_inst_lh || es_inst_sh);
 // wire                  es_ex              ;
 // wire    [  31: 0]     es_excode          ;
@@ -310,9 +312,6 @@ assign es_epc           = ds_epc;
 //-------------------------------------------------------------
 // data ram
 //-------------------------------------------------------------
-wire    [  31: 0]     es_ram_wdata       ;
-assign es_ram_wdata     =  es_rs2_value;
-
 wire [1:0] es_access_size;  // 00:1B, 01:2B, 10:4B
 assign es_access_size = (es_inst_sb || es_inst_lb || es_inst_lbu) ? 2'b00 :
                         (es_inst_sh || es_inst_lh || es_inst_lhu) ? 2'b01 :
@@ -323,7 +322,7 @@ wire    [   1: 0]     es_st_addr         ;
 wire    [  15: 0]     es_mem_dest        ; // ä¿®æ¹ä½æ°
 
 //assign es_mem_dest      = es_alu_result[15:2]; //ä¿®æ¹
-assign es_st_addr       = es_alu_result[1:0]; //åç§»
+assign es_st_addr       = es_mem_addr[1:0]; //åç§»
 
 // å°åå¼å¸¸æ£?æµ?
 wire addr_misalign      = (es_inst_sh && es_st_addr[0]) |
@@ -331,9 +330,20 @@ wire addr_misalign      = (es_inst_sh && es_st_addr[0]) |
 
 // wenå«ä¹ä¸æ¨¡çæåºå¥ï¼ä¿®æ?
 assign data_sram_wen     = es_valid && es_mem_we;
-assign data_sram_mask    = es_access_size;
-assign data_sram_addr    = es_alu_result;
-assign data_sram_wdata   = es_rs2_value;
+assign data_sram_addr    = es_mem_addr;
+assign data_sram_wstrb   = (es_access_size == 2'b10) ? 4'b1111 :
+                           (es_access_size == 2'b01) ? (es_st_addr[1] ? 4'b1100 : 4'b0011) :
+                           (es_st_addr == 2'b00)     ? 4'b0001 :
+                           (es_st_addr == 2'b01)     ? 4'b0010 :
+                           (es_st_addr == 2'b10)     ? 4'b0100 :
+                                                        4'b1000;
+assign data_sram_wdata   = (es_access_size == 2'b10) ? es_rs2_value :
+                           (es_access_size == 2'b01) ? (es_st_addr[1] ? {es_rs2_value[15:0], 16'b0}
+                                                                      : {16'b0, es_rs2_value[15:0]}) :
+                           (es_st_addr == 2'b00)     ? {24'b0, es_rs2_value[7:0]} :
+                           (es_st_addr == 2'b01)     ? {16'b0, es_rs2_value[7:0], 8'b0} :
+                           (es_st_addr == 2'b10)     ? {8'b0, es_rs2_value[7:0], 16'b0} :
+                                                        {es_rs2_value[7:0], 24'b0};
 
 
 // for debug
