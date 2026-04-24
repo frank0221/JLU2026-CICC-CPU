@@ -21,6 +21,7 @@ module if_stage(
     input      [  31: 0]     inst_sram_rdata     ,
     output     [  31: 0]     pc_next             ,
     output                   inst_b_type         ,
+    output                   inst_jal_fs         ,
     // BHT update from EXE
     input                    bht_update_en       ,
     input      [   5: 0]     bht_update_idx      ,
@@ -35,6 +36,7 @@ wire    [  31: 0]     ps_epc             ;
 wire    [  31: 0]     ps_excode          ;
 wire                  ps_ex              ;
 wire    [  31: 0]     ps_pc              ;
+wire    [  31: 0]     ps_pc_in           ;
 reg     [`PS_TO_FS_BUS_WD -1:0]     ps_to_fs_bus_r    ;
 
 assign {
@@ -43,6 +45,8 @@ assign {
     ps_ex    ,                                                      //32:32
     ps_pc                                                           //31:0
 } = ps_to_fs_bus_r;
+
+assign ps_pc_in = ps_to_fs_bus[31:0];
 
 //to ds
 wire    [  31: 0]     fs_inst            ;
@@ -96,7 +100,7 @@ assign fs_epc           = ps_epc;
 assign fs_excode        = ps_excode;
 assign fs_ex            = ps_ex && fs_valid;
 //-------------------------------------------------------------
-// inst ram — distributed IROM: latch on clock edge
+// inst ram 鈥?distributed IROM: latch on clock edge
 //-------------------------------------------------------------
 // IROM is combinational read. When PS advances, IROM output changes
 // immediately. Must latch instruction when PS hands off to FS.
@@ -109,48 +113,56 @@ always @(posedge clk) begin
         fs_inst_r <= inst_sram_rdata;
 end
 
-// 输出
+// output
 assign fs_inst = fs_inst_r;
 
-assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011);
+// Instruction type detection
+assign inst_jal_fs = fs_valid && (fs_inst_r[6:0] == 7'b1101111);  // JAL opcode
+assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011); // B-type opcode
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
 //-------------------------------------------------------------
 wire [1:0] bht_counter;
+reg  [1:0] bht_counter_r;
 wire       bht_predict_taken;
+wire       predict_taken;
 
 branch_history_table u_bht(
     .clk           (clk              ),
     .reset         (reset            ),
-    .rd_idx        (fs_pc[7:2]       ),
+    .rd_idx        (ps_pc_in[7:2]    ),
     .rd_counter    (bht_counter      ),
     .wr_en         (bht_update_en    ),
     .wr_idx        (bht_update_idx   ),
     .wr_taken      (bht_update_taken )
 );
 
-// BHT prediction: MSB=1 → predict taken
-assign bht_predict_taken = bht_counter[1];
+always @(posedge clk) begin
+    if (reset)
+        bht_counter_r <= 2'b01;
+    else if (ps_to_fs_valid && fs_allowin)
+        bht_counter_r <= bht_counter;
+end
+
+// BHT prediction: MSB=1 => predict taken
+assign bht_predict_taken = bht_counter_r[1];
 
 // predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
 // fw_or_bw polarity: 1 = predict NOT taken, 0 = predict TAKEN
 assign predict_taken = ~bht_predict_taken;
 
-// Branch target from instruction (reuse existing module)
-wire [31:0] branch_pc;
-branch_predict branch_predict1(
-    .pc(fs_pc),
-    .dest_inst(fs_inst_r),
-    .inst_b_type(inst_b_type),
-    .predict_pc(branch_pc),
-    .fw_or_bw()  // unused — replaced by BHT
-);
-
-// Override predict_pc: use BHT direction with computed target
+// Branch target computation
 wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
 wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
-assign pc_next = (inst_b_type && bht_predict_taken) ? (fs_pc + br_offset) : (fs_pc + 32'd4);
+
+// JAL target: PC + imm_j (J-type immediate) — zero penalty!
+wire [19:0] jal_imm = {fs_inst_r[31], fs_inst_r[19:12], fs_inst_r[20], fs_inst_r[30:21]};
+wire [31:0] jal_offset = {{12{jal_imm[19]}}, jal_imm, 1'b0};
+wire [31:0] jal_target = fs_pc + jal_offset;
+
+assign pc_next = inst_jal_fs                          ? jal_target          :
+                 (inst_b_type && bht_predict_taken)    ? (fs_pc + br_offset) :
+                                                         (fs_pc + 32'd4)    ;
 
 endmodule
-

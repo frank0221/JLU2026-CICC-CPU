@@ -153,29 +153,25 @@ set_property PACKAGE_PIN AK26 [get_ports { virtual_seg[30] }]
 set_property IOSTANDARD LVCMOS18 [get_ports { virtual_seg[30] }]
 
 # ==============================================================================
-# CDC False Path Constraints
-# cpu_clk (clk_out2_pll) <-> cnt_clk (clk_out1_pll)
-# These cross-clock paths are protected by Gray code synchronizers in counter.sv
+# CDC false paths between the 50 MHz counter clock and the CPU clock.
+# Vivado renames generated clocks to clk_out*_pll_1 in the implemented netlist,
+# so use wildcards to keep the constraint resilient across runs.
+# These crossings are synchronized explicitly in counter.sv.
 # ==============================================================================
-set_false_path -from [get_clocks clk_out1_pll] -to [get_clocks clk_out2_pll]
-set_false_path -from [get_clocks clk_out2_pll] -to [get_clocks clk_out1_pll]
+set_clock_groups -asynchronous \
+    -group [get_clocks -quiet -filter {NAME =~ *clk_out1_pll*}] \
+    -group [get_clocks -quiet -filter {NAME =~ *clk_out2_pll*}]
 
 # ==============================================================================
 # Timing-oriented floorplanning
-# Tighten the remaining front-end hot path:
-#   if_stage/u_bht -> if_stage/fs_inst_r_reg[*]
-# Keep IF local and let EXE place separately so the placer does not over-pack
-# unrelated logic into the same slice region.
+# Keep the front-end critical chain compact without over-constraining placement.
+# This version was more stable than the later split pblocks.
 # ==============================================================================
-create_pblock pblock_if_hot
-add_cells_to_pblock [get_pblocks pblock_if_hot] [get_cells -quiet [list \
+create_pblock pblock_cpu_frontend
+add_cells_to_pblock [get_pblocks pblock_cpu_frontend] [get_cells -quiet [list \
     student_top_inst/Core_cpu/pre_if_stage \
     student_top_inst/Core_cpu/if_stage \
-]]
-resize_pblock [get_pblocks pblock_if_hot] -add {SLICE_X42Y166:SLICE_X74Y188}
-
-create_pblock pblock_exe_stage
-add_cells_to_pblock [get_pblocks pblock_exe_stage] [get_cells -quiet [list \
     student_top_inst/Core_cpu/exe_stage \
+    student_top_inst/Mem_IROM \
 ]]
-resize_pblock [get_pblocks pblock_exe_stage] -add {SLICE_X34Y150:SLICE_X62Y182}
+resize_pblock [get_pblocks pblock_cpu_frontend] -add {SLICE_X40Y150:SLICE_X66Y182}

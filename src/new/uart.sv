@@ -34,10 +34,11 @@ module uart #(
     input wire tx_start,
     output reg tx_busy
 );
-    localparam BAUD_DIV = CLK_FREQ / BAUD_RATE;
+    localparam integer BAUD_DIV = CLK_FREQ / BAUD_RATE;
+    localparam integer BAUD_CNT_W = $clog2(BAUD_DIV);
 
     reg [1:0] rx_state;
-    reg [12:0] rx_cnt;
+    reg [BAUD_CNT_W-1:0] rx_cnt;
     reg [7:0] rx_shift;
     reg rx_d0, rx_d1, rx_d2;
 
@@ -57,7 +58,7 @@ module uart #(
 
     reg [3:0] rx_bit_cnt;
     reg rx_ready_pulse;
-    reg [15:0] rx_ready_cnt;
+    reg [BAUD_CNT_W-1:0] rx_ready_cnt;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -131,7 +132,7 @@ module uart #(
 
     // tx state machine
     reg [3:0] tx_state;
-    reg [12:0] tx_cnt;
+    reg [BAUD_CNT_W-1:0] tx_cnt;
     reg [3:0] tx_bit_cnt;
     reg [9:0] tx_shift;
 

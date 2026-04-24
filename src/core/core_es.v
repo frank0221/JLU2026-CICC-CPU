@@ -249,8 +249,17 @@ wire beq_judge  = (es_rs1_value == es_rs2_value);
 wire blt_judge  = ($signed(es_rs1_value) < $signed(es_rs2_value));
 wire bltu_judge = (es_rs1_value < es_rs2_value);
 
-// Actual branch result
-wire es_actual_taken = (
+// Keep redirect and BHT update on separate nets so the placer can
+// duplicate this branch logic more aggressively on the IF/BHT fanout.
+wire es_actual_taken_redirect = (
+    (es_inst_beq  & beq_judge)   |
+    (es_inst_bne  & !beq_judge)  |
+    (es_inst_blt  & blt_judge)   |
+    (es_inst_bltu & bltu_judge)  |
+    (es_inst_bge  & !blt_judge)  |
+    (es_inst_bgeu & !bltu_judge)
+);
+wire es_actual_taken_update = (
     (es_inst_beq  & beq_judge)   |
     (es_inst_bne  & !beq_judge)  |
     (es_inst_blt  & blt_judge)   |
@@ -263,32 +272,32 @@ wire es_actual_taken = (
 // es_fw_or_bw: 1=forward(predict NOT taken), 0=backward(predict TAKEN)
 wire es_predicted_taken = ~es_fw_or_bw;
 wire es_is_branch = es_inst_beq | es_inst_bne | es_inst_blt | es_inst_bge | es_inst_bltu | es_inst_bgeu;
-wire es_mispredict = es_is_branch && (es_actual_taken != es_predicted_taken);
+wire es_mispredict = es_is_branch && (es_actual_taken_redirect != es_predicted_taken);
 
-// Only redirect on mispredict or unconditional jumps (JAL/JALR are never predicted)
-assign es_br_taken = (es_mispredict | es_inst_jal | es_inst_jalr)
+// Only redirect on mispredict or JALR (JAL is resolved in FS, no redirect needed)
+assign es_br_taken = (es_mispredict | es_inst_jalr)
                    & es_valid & !ws_ex & !ws_mret;
 
 assign br_stall = es_br_taken;
 
-// Branch target calculation
-wire [31:0] br_b_target = $signed({es_imm, 1'b0}) + $signed(es_pc);
-wire [31:0] br_j_target = $signed({es_imm_j, 1'b0}) + $signed(es_pc);
-wire [31:0] jalr_target = ($signed({{20{es_imm[11]}}, es_imm}) + $signed(es_rs1_value)) & ~32'h1;
+// Branch target calculation (JAL removed — handled in FS)
+wire [31:0] br_b_offset = {{19{es_imm[11]}}, es_imm, 1'b0};
+wire [31:0] jalr_offset = {{20{es_imm[11]}}, es_imm};
+wire [31:0] br_b_target = es_pc + br_b_offset;
+wire [31:0] jalr_target = (es_rs1_value + jalr_offset) & ~32'h1;
 
 // Correct PC for mispredicted branches
-wire [31:0] es_correct_pc = es_actual_taken ? br_b_target : (es_pc + 32'd4);
+wire [31:0] es_correct_pc = es_actual_taken_redirect ? br_b_target : (es_pc + 32'd4);
 
-wire [31:0] es_br_target = es_inst_jal  ? br_j_target  :
-                           es_inst_jalr ? jalr_target   :
-                                          es_correct_pc ;
+// Branch target: only JALR and mispredict need targets now
+wire [31:0] es_br_target = es_inst_jalr ? jalr_target : es_correct_pc;
 
 assign br_bus = {es_br_taken, es_br_target};
 
 // BHT update: send actual result back to BHT when branch resolves
 assign bht_update_en    = es_is_branch & es_valid & !ws_ex & !ws_mret;
 assign bht_update_idx   = es_pc[7:2];
-assign bht_update_taken = es_actual_taken;
+assign bht_update_taken = es_actual_taken_update;
 
 //-------------------------------------------------------------
 // exception
