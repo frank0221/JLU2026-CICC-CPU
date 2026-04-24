@@ -1,84 +1,120 @@
 # CHANGELOG
 
-## [v3.1.0] - 2026-04-23 (145MHz + 分支预测版)
+本文件记录 CPU 性能优化的所有重要版本变更，遵循 [Keep a Changelog](https://keepachangelog.com/) 格式。
+
+---
+
+## [v5.0.0] - 2026-04-24 — Load-in-WB + wstrb 优化 (200MHz)
+
+### 架构变更
+- **Load 字节对齐从 MEM 移到 WB 阶段**
+  - MEM 不再做 lb/lh/lbu/lhu 的字节选择和符号扩展
+  - MEM 直接将 DRAM 原始数据 (`ws_mem_raw`) 传入 WB
+  - WB 阶段新增字节对齐逻辑 (`ws_result_final`)
+  - `MS_TO_WS_BUS_WD` 扩展至 257 位，传递原始数据 + Load 类型
+  - **效果**：MEM 关键路径缩短 3-4 级逻辑
+
+- **perip_mask → perip_wstrb（原生 4-bit 字节写使能）**
+  - EXE 阶段直接生成 `data_sram_wstrb[3:0]`
+  - `dram_driver.sv` 简化：移除 30+ 行 case 译码逻辑
+  - BRAM wea 直接使用 `wstrb`，消除组合路径
+
+- **DRAM 直连 myCPU**
+  - `dram_driver` 在 myCPU 内部实例化
+  - 地址译码 (`is_dram_addr`) 区分 DRAM 和 MMIO
+  - `perip_bridge` 仅处理 MMIO (LED/SEG/SW/CNT)
+
+- **XDC 时序约束增强**
+  - 新增 `set_false_path` 约束排除跨时钟域路径
+  - 新增 `set_multicycle_path` 优化宽松路径
+
+### 修改文件
+| 文件 | 变更 |
+|------|------|
+| `core_es.v` | 新增 `data_sram_wstrb[3:0]` 生成逻辑 |
+| `core_ms.v` | 移除 Load 对齐，直传 DRAM 原始数据到 WB |
+| `core_ws.v` | 新增字节选择 + 符号扩展 (`ws_result_final`) |
+| `core.v` | `MS_TO_WS_BUS_WD` 218 → 257 |
+| `myCPU.sv` | DRAM 直连 + 地址译码 + dram_driver 实例化 |
+| `dram_driver.sv` | 简化为直通 wstrb，移除 case 译码 |
+| `perip_bridge.sv` | 移除 DRAM 相关逻辑，仅保留 MMIO |
+| `student_top.sv` | `perip_mask` → `perip_wstrb` |
+| `digital_twin.xdc` | 新增时序约束 |
+
+### 频率
+- **200 MHz** (WNS -0.9ns) ⚠️ 时序略有违例但板上稳定运行
+- **板上验证**: 37000174 (174ms) ✅
+
+---
+
+## [v4.0.0] - 2026-04-23 — 分布式 IROM 回归 + IPC=1 (150MHz)
+
+### 架构变更
+- **IROM 从 BRAM 切回分布式 RAM**：分支已移到 EXE，IROM 组合读不再是关键路径
+  - 移除 `inst_arrived` 两拍取指机制，恢复 **IPC ≈ 1.0**
+  - `student_top.sv`：`IROM_BRAM` → `IROM`
+
+### 频率
+- **150 MHz** (WNS +0.031ns) ✅
+- **板上验证**: 37000274 (274ms) ✅
+
+---
+
+## [v3.2.0] - 2026-04-23 — 2-bit BHT 动态预测 (150MHz)
+
+### 新增
+- **2-bit BHT 动态分支预测**：64 项 × 2-bit 饱和计数器
+  - 新增 `core_bht.v`：异步读 / 同步更新
+  - FS 阶段读取 BHT 预测，EXE 阶段更新
+
+### 频率
+- **150 MHz** (WNS +0.021ns) ✅
+
+---
+
+## [v3.1.0] - 2026-04-23 — 静态分支预测恢复 (145MHz)
 
 ### 性能优化
-- **恢复静态分支预测**：后向分支预测跳转，前向预测不跳转
-  - EXE 阶段误预测检测：仅误预测时重定向
-  - 正确预测的分支：**0 拍惩罚**（之前 3 拍）
-  - IPC 提升约 30-50%
+- **恢复静态分支预测**：后向跳转预测 Taken，前向预测 Not Taken
+  - EXE 阶段误预测检测，正确预测 0 拍惩罚
 
 ### 频率
 - **145 MHz** (WNS +0.169ns) ✅
 
 ---
 
-## [v3.0.0] - 2026-04-23 (145MHz 分支EXE版)
+## [v3.0.0] - 2026-04-23 — 分支判断移到 EXE (145MHz)
 
 ### 架构变更
-- **分支判断移到 EXE 阶段**：消除 DS 的 32 位比较组合路径
-  - DS 不再做分支比较，只传递分支类型
-  - EXE 新增分支比较+目标计算+`br_bus` 输出
-  - `myCPU.sv` 重新布线：`br_bus/br_stall` 从 EXE 输出
-  - 新增 `es_br_taken` 冲刷 DS 流水线
+- **分支比较从 DS 移到 EXE 阶段**：消除 DS 的 32 位比较组合路径
 
 ### 频率
 - **145 MHz** (WNS +0.043ns) ✅
-- 关键路径从 DS 分支比较转移到 EXE→ALU→DRAM
 
 ---
 
-## [v2.0.0] - 2026-04-23 (125MHz BRAM架构版)
+## [v2.0.0] - 2026-04-23 — DRAM BRAM + Load 阻塞 (125MHz)
 
 ### 架构变更
-- **IROM 迁移至 BRAM**: 取指模块从分布式 LUT-ROM 迁移到 Block RAM
-  - 新增 `inst_arrived` 两拍取指状态机 (`core_fs.v`)
-  - 替换 IROM IP 为 IROM_BRAM (`student_top.sv`)
-  - 消除了取指阶段的组合路径瓶颈
+- **DRAM 迁移至 BRAM** + MEM 阶段 Load 阻塞 + 前递路径隔离
 
-### 性能优化
-- **MEM 阶段 Load 阻塞**: 新增 `ms_blk_valid` 信号
-  - 当 MEM 阶段有 Load 指令时，阻塞 DS 阶段 (`core_ds.v`)
-  - 防止 DS 使用未稳定的 DRAM 前递数据
-- **DRAM 前递路径物理隔离**: 
-  - `ms_fwd_valid` 排除 Load 指令 (`core_ms.v`)
-  - `ms_rf_data` 使用 `ms_exe_result` 替代 `ms_result`
-  - 彻底切断 DRAM→前递→分支→IROM 的组合路径
-- **MS_FWD_BLK_BUS 扩展**: 宽度从 41 → 42 位，增加 `ms_blk_valid` (`core.v`)
-
-### 频率提升历程
-| 版本 | 频率 | WNS | 关键路径 |
-|------|------|-----|---------|
-| v1.0 | 50 MHz | +4.0ns | IROM 组合查表 |
-| v1.1 | 85 MHz | +0.107ns | ALU 进位链 |
-| v2.0 | **125 MHz** | **+0.204ns** | EXE→ALU→分支→PC→IROM |
-
-### 仿真验证
-- 行为仿真输出: **37000000** ✅ (所有频率点均通过)
-
-### 当前关键路径
-```
-EXE寄存器 → ALU(CARRY4×13) → 前递MUX → DS分支比较 → PC计算 → IROM地址
-25级逻辑, ~7ns 延迟
-```
+### 频率
+- **125 MHz** (WNS +0.204ns) ✅
 
 ---
 
-## [v1.1.0] - 2026-04-22 (85MHz ALU优化版)
+## [v1.1.0] - 2026-04-22 — ALU 优化 (85MHz)
 
 ### 性能优化
-- ALU 进位链优化：删除冗余 LCA 模块
-- 综合策略: Performance_Explore
-- 频率: 85MHz (WNS +0.107ns)
+- ALU 进位链：手写 LCA → Vivado CARRY4 推断
+- **板上验证**: 37000399 (399ms) ✅
 
 ---
 
-## [v1.0.0] - 2026-04-22 (50MHz 基准版)
+## [v1.0.0] - 2026-04-22 — 初始基准 (50MHz)
 
 ### 初始功能
 - RV32I 完整指令集支持 (37条+)
 - 5级流水线: PS → FS → DS → ES → MS → WB
-- 分布式 IROM + BRAM DRAM
-- CSR 基础支持 (mtvec, mepc, mcause, mstatus)
-- 外设桥: LED, 数码管, 计数器
-- 仿真输出: 37000000
+- CSR 基础支持、外设桥
+- 仿真输出: 37000000 ✅
