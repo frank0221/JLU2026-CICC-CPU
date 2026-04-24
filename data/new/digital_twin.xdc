@@ -174,4 +174,4 @@ add_cells_to_pblock [get_pblocks pblock_cpu_frontend] [get_cells -quiet [list \
     student_top_inst/Core_cpu/exe_stage \
     student_top_inst/Mem_IROM \
 ]]
-resize_pblock [get_pblocks pblock_cpu_frontend] -add {SLICE_X40Y150:SLICE_X66Y182}
+resize_pblock [get_pblocks pblock_cpu_frontend] -add {SLICE_X36Y145:SLICE_X72Y185}

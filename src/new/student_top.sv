@@ -37,8 +37,8 @@ module student_top#(
     );
 
     // IROM
-    logic [31:0] pc;
-    logic [11:0] inst_addr;
+    (* MAX_FANOUT = 200 *) logic [31:0] pc;
+    (* MAX_FANOUT = 200 *) logic [11:0] inst_addr;
     logic [31:0] instruction;
 
     // perip
