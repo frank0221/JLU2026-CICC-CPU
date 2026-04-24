@@ -51,10 +51,10 @@ module top(
     );
 
     uart #(
-        .CLK_FREQ(50000000),
+        .CLK_FREQ(200000000),
         .BAUD_RATE(9600)
     ) uart_inst(
-        .clk(w_clk_50Mhz),
+        .clk(cpu_clk),
         .rst_n(w_clk_rst),
         .rx(i_uart_rx),
         .rx_data(rx_data),
@@ -66,7 +66,7 @@ module top(
     );
 
     twin_controller twin_controller_inst(
-        .clk(w_clk_50Mhz),
+        .clk(cpu_clk),
         .rst_n(w_clk_rst),
         .rx_ready(rx_ready),
         .rx_data(rx_data),
