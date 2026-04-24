@@ -21,6 +21,7 @@ module if_stage(
     input      [  31: 0]     inst_sram_rdata     ,
     output     [  31: 0]     pc_next             ,
     output                   inst_b_type         ,
+    output                   inst_jal_fs         ,
     // BHT update from EXE
     input                    bht_update_en       ,
     input      [   5: 0]     bht_update_idx      ,
@@ -112,7 +113,9 @@ end
 // 输出
 assign fs_inst = fs_inst_r;
 
-assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011);
+// Instruction type detection
+assign inst_jal_fs = fs_valid && (fs_inst_r[6:0] == 7'b1101111);  // JAL opcode
+assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011); // B-type opcode
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
@@ -147,10 +150,18 @@ branch_predict branch_predict1(
     .fw_or_bw()  // unused — replaced by BHT
 );
 
-// Override predict_pc: use BHT direction with computed target
+// BHT for branches, JAL always redirects
 wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
 wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
-assign pc_next = (inst_b_type && bht_predict_taken) ? (fs_pc + br_offset) : (fs_pc + 32'd4);
+
+// JAL target: PC + imm_j (J-type immediate)
+wire [19:0] jal_imm = {fs_inst_r[31], fs_inst_r[19:12], fs_inst_r[20], fs_inst_r[30:21]};
+wire [31:0] jal_offset = {{12{jal_imm[19]}}, jal_imm, 1'b0};
+wire [31:0] jal_target = fs_pc + jal_offset;
+
+assign pc_next = inst_jal_fs                          ? jal_target          :
+                 (inst_b_type && bht_predict_taken)    ? (fs_pc + br_offset) :
+                                                         (fs_pc + 32'd4)    ;
 
 endmodule
 

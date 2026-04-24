@@ -21,6 +21,7 @@ module pre_if_stage(                                                // instructi
     // output     [  31: 0]     inst_sram_wdata     
     output     [  31: 0]     inst_sram_addr      ,
     input                    inst_b_type         ,
+    input                    inst_jal_fs         ,
     input      [  31: 0]     new_pc              
     //input                    flush               ,
     //input      [ 31: 0]      flush_target      
@@ -73,9 +74,9 @@ assign {
     br_target
 } = br_bus;
 
-// Branch prediction restored — FS predicts backward branches as taken
+// Branch prediction + JAL early resolution from FS
 wire new_pc_judge;
-assign new_pc_judge = inst_b_type;
+assign new_pc_judge = inst_b_type | inst_jal_fs;
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           br_taken                  ? br_target :

@@ -265,8 +265,8 @@ wire es_predicted_taken = ~es_fw_or_bw;
 wire es_is_branch = es_inst_beq | es_inst_bne | es_inst_blt | es_inst_bge | es_inst_bltu | es_inst_bgeu;
 wire es_mispredict = es_is_branch && (es_actual_taken != es_predicted_taken);
 
-// Only redirect on mispredict or unconditional jumps (JAL/JALR are never predicted)
-assign es_br_taken = (es_mispredict | es_inst_jal | es_inst_jalr)
+// Only redirect on mispredict or JALR (JAL is resolved in FS, no redirect needed)
+assign es_br_taken = (es_mispredict | es_inst_jalr)
                    & es_valid & !ws_ex & !ws_mret;
 
 assign br_stall = es_br_taken;
