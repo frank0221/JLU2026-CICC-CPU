@@ -1,7 +1,7 @@
 `include "core.v"
 
 // 2-bit Branch History Table (BHT)
-// 64 entries, indexed by PC[7:2]
+// 256 entries, indexed by PC[9:2]
 // 2-bit saturating counter per entry:
 //   00 = Strongly Not Taken
 //   01 = Weakly Not Taken
@@ -13,15 +13,15 @@ module branch_history_table(
     input                clk,
     input                reset,
     // Read port (FS stage, async)
-    input      [5:0]     rd_idx,
+    input      [7:0]     rd_idx,
     output     [1:0]     rd_counter,
     // Write/update port (from EXE stage, sync)
     input                wr_en,
-    input      [5:0]     wr_idx,
+    input      [7:0]     wr_idx,
     input                wr_taken
 );
 
-    reg [1:0] bht [0:63];
+    reg [1:0] bht [0:255];
     integer i;
 
     // Async read — combinational, no latency
@@ -30,7 +30,7 @@ module branch_history_table(
     // Sync write — saturating counter update
     always @(posedge clk) begin
         if (reset) begin
-            for (i = 0; i < 64; i = i + 1)
+            for (i = 0; i < 256; i = i + 1)
                 bht[i] <= 2'b01; // Initialize: Weakly Not Taken
         end else if (wr_en) begin
             if (wr_taken && bht[wr_idx] != 2'b11)

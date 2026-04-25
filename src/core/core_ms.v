@@ -1,5 +1,95 @@
 `include "core.v"
 
+module agu_stage(
+    input                    clk                 ,
+    input                    reset               ,
+    input                    ms_allowin          ,
+    output                   as_allowin          ,
+    input                    es_to_as_valid      ,
+    input      [`ES_TO_MS_BUS_WD -1:0]     es_to_as_bus        ,
+    output                   as_to_ms_valid      ,
+    output     [`ES_TO_MS_BUS_WD -1:0]     as_to_ms_bus        ,
+    input                    ws_ex               ,
+    input                    ws_mret             ,
+    output     [`AS_FWD_BLK_BUS_WD -1:0]   as_fwd_blk_bus      ,
+    input                    es_data_sram_wen    ,
+    input      [   3: 0]     es_data_sram_wstrb  ,
+    input      [  31: 0]     es_data_sram_addr   ,
+    input      [  31: 0]     es_data_sram_wdata  ,
+    output                   data_sram_wen       ,
+    output     [   3: 0]     data_sram_wstrb     ,
+    output     [  31: 0]     data_sram_addr      ,
+    output     [  31: 0]     data_sram_wdata
+);
+
+reg     [`ES_TO_MS_BUS_WD -1:0]     as_bus_r          ;
+reg                                 as_valid          ;
+reg                                 as_data_sram_wen  ;
+reg     [   3: 0]                   as_data_sram_wstrb;
+reg     [  31: 0]                   as_data_sram_addr ;
+reg     [  31: 0]                   as_data_sram_wdata;
+
+wire                  as_ready_go        ;
+wire                  as_res_from_mem    ;
+wire                  as_gpr_we          ;
+wire    [   4: 0]     as_dest            ;
+wire    [  31: 0]     as_exe_result      ;
+wire    [   3: 0]     as_fwd_valid       ;
+wire                  as_blk_valid       ;
+wire    [  31: 0]     as_rf_data         ;
+
+assign as_res_from_mem = as_bus_r[70];
+assign as_gpr_we       = as_bus_r[69];
+assign as_dest         = as_bus_r[68:64];
+assign as_exe_result   = as_bus_r[63:32];
+
+assign as_ready_go    = 1'b1;
+assign as_allowin     = !as_valid || (as_ready_go && ms_allowin);
+assign as_to_ms_valid = as_valid && as_ready_go && !ws_mret && !ws_ex;
+assign as_to_ms_bus   = as_bus_r;
+
+always @(posedge clk) begin
+    if (reset) begin
+        as_valid           <= 1'b0;
+        as_data_sram_wen   <= 1'b0;
+        as_data_sram_wstrb <= 4'b0;
+        as_data_sram_addr  <= 32'b0;
+        as_data_sram_wdata <= 32'b0;
+    end else if (as_allowin) begin
+        as_valid <= es_to_as_valid;
+        if (es_to_as_valid) begin
+            as_bus_r           <= es_to_as_bus;
+            as_data_sram_wen   <= es_data_sram_wen;
+            as_data_sram_wstrb <= es_data_sram_wstrb;
+            as_data_sram_addr  <= es_data_sram_addr;
+            as_data_sram_wdata <= es_data_sram_wdata;
+        end else begin
+            as_data_sram_wen   <= 1'b0;
+            as_data_sram_wstrb <= 4'b0;
+            as_data_sram_addr  <= 32'b0;
+            as_data_sram_wdata <= 32'b0;
+        end
+    end
+end
+
+assign data_sram_wen   = as_data_sram_wen;
+assign data_sram_wstrb = as_data_sram_wstrb;
+assign data_sram_addr  = as_data_sram_addr;
+assign data_sram_wdata = as_data_sram_wdata;
+
+assign as_fwd_valid     = {4{ as_valid && as_gpr_we && !as_res_from_mem }};
+assign as_rf_data       = as_exe_result;
+assign as_blk_valid     = as_valid && as_res_from_mem;
+
+assign as_fwd_blk_bus = {
+    as_fwd_valid,
+    as_dest,
+    as_rf_data,
+    as_blk_valid
+};
+
+endmodule
+
 module mem_stage(
     input                    clk                 ,
     input                    reset               ,

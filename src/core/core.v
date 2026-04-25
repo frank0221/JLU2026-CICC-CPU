@@ -12,7 +12,9 @@
     `define MS_TO_WS_BUS_WD     257  
     `define WS_TO_RF_BUS_WD     41
     `define ES_FWD_BLK_BUS_WD   42
+    `define AS_FWD_BLK_BUS_WD   42
     `define MS_FWD_BLK_BUS_WD   42      //modify: +1 for ms_blk_valid
+    `define LATE_FWD_BLK_BUS_WD 84
 
     `define EX_IAM              32'h00 // Instruction address misaligned
     `define EX_IAF              32'h01 // Instruction access fault

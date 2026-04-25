@@ -33,30 +33,40 @@ wire                  br_stall           ;
 wire                  fs_allowin         ;
 wire                  ds_allowin         ;
 wire                  es_allowin         ;
+wire                  as_allowin         ;
 wire                  ms_allowin         ;
 wire                  ws_allowin         ;
 wire                  ps_to_fs_valid     ;
 wire                  fs_to_ds_valid     ;
 wire                  ds_to_es_valid     ;
-wire                  es_to_ms_valid     ;
+wire                  es_to_as_valid     ;
+wire                  as_to_ms_valid     ;
 wire                  ms_to_ws_valid     ;
 wire    [`PS_TO_FS_BUS_WD -1:0]     ps_to_fs_bus       ;
 wire    [`FS_TO_DS_BUS_WD -1:0]     fs_to_ds_bus       ;
 wire    [`DS_TO_ES_BUS_WD -1:0]     ds_to_es_bus       ;
-wire    [`ES_TO_MS_BUS_WD -1:0]     es_to_ms_bus       ;
+wire    [`ES_TO_MS_BUS_WD -1:0]     es_to_as_bus       ;
+wire    [`ES_TO_MS_BUS_WD -1:0]     as_to_ms_bus       ;
 wire    [`MS_TO_WS_BUS_WD -1:0]     ms_to_ws_bus       ;
 wire    [`WS_TO_RF_BUS_WD -1:0]     ws_to_rf_bus       ;
 wire    [`BR_BUS_WD       -1:0]     br_bus             ;
 wire    [`WS_TO_CSR_BUS_WD -1:0]    ws_to_csr_bus      ;
 wire    [`ES_FWD_BLK_BUS_WD -1:0]   es_fwd_blk_bus     ;
+wire    [`AS_FWD_BLK_BUS_WD -1:0]   as_fwd_blk_bus     ;
 wire    [`MS_FWD_BLK_BUS_WD -1:0]   ms_fwd_blk_bus     ;
+wire    [`LATE_FWD_BLK_BUS_WD-1:0]  late_fwd_blk_bus   ;
 wire                                 es_br_taken        ;
 wire                                 bht_update_en      ;
-wire [5:0]                           bht_update_idx     ;
+wire [7:0]                           bht_update_idx     ;
 wire                                 bht_update_taken   ;
 wire [31:0] pc_next;
 wire        inst_b_type;
+wire        inst_jal_fs;
 wire        pre_taken;
+wire [31:0] es_data_sram_addr;
+wire        es_data_sram_wen;
+wire [31:0] es_data_sram_wdata;
+wire [3:0]  es_data_sram_wstrb;
 wire [31:0] data_sram_addr;
 wire        data_sram_wen;
 wire [31:0] data_sram_wdata;
@@ -75,6 +85,7 @@ assign perip_addr   = data_sram_addr;
 assign perip_wen    = data_sram_wen & ~is_dram_addr;
 assign perip_wdata  = data_sram_wdata;
 assign perip_wstrb  = data_sram_wstrb;
+assign late_fwd_blk_bus = {as_fwd_blk_bus, ms_fwd_blk_bus};
 
 always_ff @(posedge clk) begin
     dram_rd_valid_r <= is_dram_addr && ~data_sram_wen;
@@ -113,6 +124,7 @@ pre_if_stage pre_if_stage(
     // inst sram interface
     .inst_sram_addr (irom_addr ),//o,32
     .inst_b_type(inst_b_type),
+    .inst_jal_fs(inst_jal_fs),
     .new_pc(pc_next)
     //.flush(flush),
     //.flush_target(flush_target)
@@ -141,6 +153,7 @@ if_stage if_stage(
     .inst_sram_rdata(irom_data),//i,32
     .pc_next(pc_next),
     .inst_b_type(inst_b_type),
+    .inst_jal_fs(inst_jal_fs),
     // BHT update from EXE
     .bht_update_en   (bht_update_en   ),
     .bht_update_idx  (bht_update_idx  ),
@@ -171,7 +184,7 @@ id_stage id_stage(
     .es_br_taken    (es_br_taken    ),
     // forward & block
     .es_fwd_blk_bus (es_fwd_blk_bus ),
-    .ms_fwd_blk_bus (ms_fwd_blk_bus ),
+    .late_fwd_blk_bus(late_fwd_blk_bus),
     //to rf: for write back
     .ws_to_rf_bus   (ws_to_rf_bus   )
 );
@@ -180,14 +193,14 @@ exe_stage exe_stage(
     .clk            (clk            ),
     .reset          (reset          ),
     //allowin
-    .ms_allowin     (ms_allowin     ),
+    .ms_allowin     (as_allowin     ),
     .es_allowin     (es_allowin     ),
     //from ds
     .ds_to_es_valid (ds_to_es_valid ),
     .ds_to_es_bus   (ds_to_es_bus   ),
     //to ms
-    .es_to_ms_valid (es_to_ms_valid ),
-    .es_to_ms_bus   (es_to_ms_bus   ),
+    .es_to_ms_valid (es_to_as_valid ),
+    .es_to_ms_bus   (es_to_as_bus   ),
     // ex
     .ws_ex          (ws_ex          ),
     .ws_mret        (ws_mret        ),
@@ -202,6 +215,27 @@ exe_stage exe_stage(
     .bht_update_idx  (bht_update_idx  ),
     .bht_update_taken(bht_update_taken),
     // data sram interface
+    .data_sram_wen   (es_data_sram_wen   ),
+    .data_sram_wstrb (es_data_sram_wstrb ),
+    .data_sram_addr  (es_data_sram_addr  ),
+    .data_sram_wdata (es_data_sram_wdata )
+);
+agu_stage agu_stage(
+    .clk             (clk             ),
+    .reset           (reset           ),
+    .ms_allowin      (ms_allowin      ),
+    .as_allowin      (as_allowin      ),
+    .es_to_as_valid  (es_to_as_valid  ),
+    .es_to_as_bus    (es_to_as_bus    ),
+    .as_to_ms_valid  (as_to_ms_valid  ),
+    .as_to_ms_bus    (as_to_ms_bus    ),
+    .ws_ex           (ws_ex           ),
+    .ws_mret         (ws_mret         ),
+    .as_fwd_blk_bus  (as_fwd_blk_bus  ),
+    .es_data_sram_wen   (es_data_sram_wen   ),
+    .es_data_sram_wstrb (es_data_sram_wstrb ),
+    .es_data_sram_addr  (es_data_sram_addr  ),
+    .es_data_sram_wdata (es_data_sram_wdata ),
     .data_sram_wen   (data_sram_wen   ),
     .data_sram_wstrb (data_sram_wstrb ),
     .data_sram_addr  (data_sram_addr  ),
@@ -215,8 +249,8 @@ mem_stage mem_stage(
     .ws_allowin     (ws_allowin     ),
     .ms_allowin     (ms_allowin     ),
     //from es
-    .es_to_ms_valid (es_to_ms_valid ),
-    .es_to_ms_bus   (es_to_ms_bus   ),
+    .es_to_ms_valid (as_to_ms_valid ),
+    .es_to_ms_bus   (as_to_ms_bus   ),
     //to ws
     .ms_to_ws_valid (ms_to_ws_valid ),
     .ms_to_ws_bus   (ms_to_ws_bus   ),

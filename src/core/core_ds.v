@@ -22,8 +22,8 @@ module id_stage(
     input                    es_br_taken         ,
     // forword & block from es
     input      [`ES_FWD_BLK_BUS_WD -1:0]     es_fwd_blk_bus      ,
-    // forword & block from ms
-    input      [`MS_FWD_BLK_BUS_WD -1:0]     ms_fwd_blk_bus      ,
+    // forword & block from agu/mem
+    input      [`LATE_FWD_BLK_BUS_WD -1:0]   late_fwd_blk_bus    ,
     //to rf: for write back
     input      [`WS_TO_RF_BUS_WD -1:0]       ws_to_rf_bus        
                 );
@@ -142,13 +142,30 @@ assign ds_to_es_bus                 = {
 reg                   ds_valid           ;
 wire                  ds_ready_go        ;
 wire                  es_blk_valid       ;
+wire                  use_rs1            ;
+wire                  use_rs2            ;
+wire                  es_hazard_rs1      ;
+wire                  es_hazard_rs2      ;
+wire                  as_hazard_rs1      ;
+wire                  as_hazard_rs2      ;
+wire                  ms_hazard_rs1      ;
+wire                  ms_hazard_rs2      ;
 
 wire    [   4: 0]     rs1                ;
 wire    [   4: 0]     rs2                ;
 wire    [   4: 0]     es_rf_dest         ;
+wire    [   4: 0]     as_rf_dest         ;
 
-assign ds_ready_go      = !(es_blk_valid && (rs1 == es_rf_dest || rs2 == es_rf_dest))
-                         && !(ms_blk_valid && (rs1 == ms_rf_dest || rs2 == ms_rf_dest));
+assign es_hazard_rs1    = use_rs1 && (rs1 != 5'b0) && (rs1 == es_rf_dest);
+assign es_hazard_rs2    = use_rs2 && (rs2 != 5'b0) && (rs2 == es_rf_dest);
+assign as_hazard_rs1    = use_rs1 && (rs1 != 5'b0) && (rs1 == as_rf_dest);
+assign as_hazard_rs2    = use_rs2 && (rs2 != 5'b0) && (rs2 == as_rf_dest);
+assign ms_hazard_rs1    = use_rs1 && (rs1 != 5'b0) && (rs1 == ms_rf_dest);
+assign ms_hazard_rs2    = use_rs2 && (rs2 != 5'b0) && (rs2 == ms_rf_dest);
+
+assign ds_ready_go      = !(es_blk_valid && (es_hazard_rs1 || es_hazard_rs2))
+                         && !(as_blk_valid && (as_hazard_rs1 || as_hazard_rs2))
+                         && !(ms_blk_valid && (ms_hazard_rs1 || ms_hazard_rs2));
 assign ds_allowin       = !ds_valid || ds_ready_go && es_allowin;
 assign ds_to_es_valid   = ds_valid && ds_ready_go && !ws_mret && !ws_ex && !es_br_taken;
 always @(posedge clk) begin
@@ -364,6 +381,13 @@ assign inst_i_type      = inst_lb | inst_lh | inst_lw | inst_lbu | inst_lhu | in
                           inst_slti | inst_sltiu | inst_xori | inst_ori | inst_andi | inst_jalr;
 assign inst_s_type      = inst_sb | inst_sh | inst_sw;
 assign inst_b_type      = inst_beq | inst_bne | inst_blt | inst_bge | inst_bltu | inst_bgeu;
+assign use_rs1          = ~(inst_jal | inst_lui | inst_auipc | inst_fence_i | inst_ecall |
+                            inst_ebreak | inst_mret | inst_wfi | inst_csrrwi | inst_csrrsi |
+                            inst_csrrci);
+assign use_rs2          = inst_add | inst_sub | inst_slt | inst_sltu | inst_and | inst_or |
+                          inst_xor | inst_sll | inst_srl | inst_sra | inst_sb | inst_sh |
+                          inst_sw | inst_beq | inst_bne | inst_blt | inst_bge | inst_bltu |
+                          inst_bgeu;
 assign rs1_is_4         = inst_jal | inst_jalr;
 assign rs1_is_imm_u     = inst_lui | inst_auipc;
 assign rs2_is_imm       = inst_addi | inst_slti | inst_sltiu | inst_andi | inst_ori | inst_xori |
@@ -408,16 +432,23 @@ assign {
     es_blk_valid    // 0:0
 } = es_fwd_blk_bus;
 
+wire    [ 3: 0]     as_fwd_valid       ;
+wire    [31: 0]     as_rf_data         ;
+wire                as_blk_valid       ;
 wire    [ 3: 0]     ms_fwd_valid       ;
 wire    [ 4: 0]     ms_rf_dest         ;
 wire    [31: 0]     ms_rf_data         ;
 wire                ms_blk_valid       ;
 assign {
+    as_fwd_valid,   // 83:80
+    as_rf_dest,     // 79:75
+    as_rf_data,     // 74:43
+    as_blk_valid,   // 42:42
     ms_fwd_valid,   // 41:38
     ms_rf_dest,     // 37:33
     ms_rf_data,     // 32:1
     ms_blk_valid    // 0:0
-} = ms_fwd_blk_bus;
+} = late_fwd_blk_bus;
 
 // from ws : for write back
 wire    [   3: 0]     rf_we              ;
@@ -431,11 +462,13 @@ assign {
 
 assign rs1_value        = 
     ((es_fwd_valid == 4'b1111) && (es_rf_dest == rs1) && (rs1 != 5'b0)) ? es_rf_data :
+    ((as_fwd_valid == 4'b1111) && (as_rf_dest == rs1) && (rs1 != 5'b0)) ? as_rf_data :
     ((ms_fwd_valid == 4'b1111) && (ms_rf_dest == rs1) && (rs1 != 5'b0)) ? ms_rf_data :
     ((rf_we == 4'b1111) && (rf_waddr  == rs1) && (rs1 != 5'b0)) ? rf_wdata :rf_rdata1;
 
 assign rs2_value        = 
     ((es_fwd_valid == 4'b1111) && (es_rf_dest == rs2) && (rs2 != 5'b0)) ? es_rf_data :
+    ((as_fwd_valid == 4'b1111) && (as_rf_dest == rs2) && (rs2 != 5'b0)) ? as_rf_data :
     ((ms_fwd_valid == 4'b1111) && (ms_rf_dest == rs2) && (rs2 != 5'b0)) ? ms_rf_data :
     ((rf_we == 4'b1111) && (rf_waddr  == rs2) && (rs2 != 5'b0)) ? rf_wdata :rf_rdata2;
 
@@ -448,8 +481,8 @@ assign rs2_value        =
 // regfile
 //-------------------------------------------------------------
 
-assign rf_raddr1        = rs1;
-assign rf_raddr2        = rs2;
+assign rf_raddr1        = use_rs1 ? rs1 : 5'b0;
+assign rf_raddr2        = use_rs2 ? rs2 : 5'b0;
 
 regfile u_regfile(
     .clk                   (clk                       ),

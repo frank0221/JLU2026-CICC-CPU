@@ -23,7 +23,7 @@ module exe_stage(
     output                                   es_br_taken         ,
     // BHT update
     output                                   bht_update_en       ,
-    output     [   5: 0]                     bht_update_idx      ,
+    output     [   7: 0]                     bht_update_idx      ,
     output                                   bht_update_taken    ,
     // DRAM interface
     output                   data_sram_wen        ,
@@ -274,8 +274,9 @@ wire es_predicted_taken = ~es_fw_or_bw;
 wire es_is_branch = es_inst_beq | es_inst_bne | es_inst_blt | es_inst_bge | es_inst_bltu | es_inst_bgeu;
 wire es_mispredict = es_is_branch && (es_actual_taken_redirect != es_predicted_taken);
 
-// Only redirect on mispredict or unconditional jumps (JAL/JALR are never predicted)
-assign es_br_taken = (es_mispredict | es_inst_jal | es_inst_jalr)
+// JAL is redirected in FS to improve IPC. EXE only redirects on branch
+// mispredict or JALR.
+assign es_br_taken = (es_mispredict | es_inst_jalr)
                    & es_valid & !ws_ex & !ws_mret;
 
 assign br_stall = es_br_taken;
@@ -299,7 +300,7 @@ assign br_bus = {es_br_taken, es_br_target};
 
 // BHT update: send actual result back to BHT when branch resolves
 assign bht_update_en    = es_is_branch & es_valid & !ws_ex & !ws_mret;
-assign bht_update_idx   = es_pc[7:2];
+assign bht_update_idx   = es_pc[9:2];
 assign bht_update_taken = es_actual_taken_update;
 
 //-------------------------------------------------------------

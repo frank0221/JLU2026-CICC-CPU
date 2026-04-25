@@ -21,9 +21,10 @@ module if_stage(
     input      [  31: 0]     inst_sram_rdata     ,
     output     [  31: 0]     pc_next             ,
     output                   inst_b_type         ,
+    output                   inst_jal_fs         ,
     // BHT update from EXE
     input                    bht_update_en       ,
-    input      [   5: 0]     bht_update_idx      ,
+    input      [   7: 0]     bht_update_idx      ,
     input                    bht_update_taken
 );
 
@@ -78,17 +79,19 @@ wire                  fs_ready_go        ;
 // so output remains valid. No need for inst_arrived!
 
 assign fs_ready_go      = !br_stall;
-assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall;
+assign fs_allowin       = br_stall || !fs_valid || (fs_ready_go && ds_allowin);
 assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
 
 always @(posedge clk) begin
     if (reset) begin
         fs_valid <= 1'b0;
+    end else if (br_stall) begin
+        fs_valid <= 1'b0;
     end else if (fs_allowin) begin
         fs_valid <= ps_to_fs_valid;
     end
 
-    if (ps_to_fs_valid && fs_allowin) begin
+    if (!br_stall && ps_to_fs_valid && fs_allowin) begin
         ps_to_fs_bus_r <= ps_to_fs_bus;
     end
 end
@@ -108,7 +111,7 @@ reg     [  31: 0]     fs_inst_r          ;
 always @(posedge clk) begin
     if (reset)
         fs_inst_r <= 32'b0;
-    else if (ps_to_fs_valid && fs_allowin)
+    else if (!br_stall && ps_to_fs_valid && fs_allowin)
         fs_inst_r <= inst_sram_rdata;
 end
 
@@ -116,6 +119,7 @@ end
 assign fs_inst = fs_inst_r;
 
 assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011);
+assign inst_jal_fs = fs_valid && (fs_inst_r[6:0] == 7'b1101111);
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
@@ -128,7 +132,7 @@ wire       predict_taken;
 branch_history_table u_bht(
     .clk           (clk              ),
     .reset         (reset            ),
-    .rd_idx        (ps_pc_in[7:2]    ),
+    .rd_idx        (ps_pc_in[9:2]    ),
     .rd_counter    (bht_counter      ),
     .wr_en         (bht_update_en    ),
     .wr_idx        (bht_update_idx   ),
@@ -138,7 +142,7 @@ branch_history_table u_bht(
 always @(posedge clk) begin
     if (reset)
         bht_counter_r <= 2'b01;
-    else if (ps_to_fs_valid && fs_allowin)
+    else if (!br_stall && ps_to_fs_valid && fs_allowin)
         bht_counter_r <= bht_counter;
 end
 
@@ -153,6 +157,10 @@ assign predict_taken = ~bht_predict_taken;
 // on the IF critical path.
 wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
 wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
-assign pc_next = (inst_b_type && bht_predict_taken) ? (fs_pc + br_offset) : (fs_pc + 32'd4);
+wire [19:0] jal_imm = {fs_inst_r[31], fs_inst_r[19:12], fs_inst_r[20], fs_inst_r[30:21]};
+wire [31:0] jal_offset = {{11{jal_imm[19]}}, jal_imm, 1'b0};
+assign pc_next = inst_jal_fs                     ? (fs_pc + jal_offset) :
+                 (inst_b_type && bht_predict_taken) ? (fs_pc + br_offset) :
+                                                      (fs_pc + 32'd4);
 
 endmodule

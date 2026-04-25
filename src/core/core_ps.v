@@ -21,6 +21,7 @@ module pre_if_stage(                                                // instructi
     // output     [  31: 0]     inst_sram_wdata     
     output     [  31: 0]     inst_sram_addr      ,
     input                    inst_b_type         ,
+    input                    inst_jal_fs         ,
     input      [  31: 0]     new_pc              
     //input                    flush               ,
     //input      [ 31: 0]      flush_target      
@@ -67,18 +68,31 @@ end
 //-------------------------------------------------------------
 wire                  br_taken           ;
 wire    [  31: 0]     br_target          ;
+reg                   redirect_valid     ;
+reg     [  31: 0]     redirect_target    ;
 
 assign {
     br_taken,
     br_target
 } = br_bus;
 
+always @(posedge clk) begin
+    if (reset || ws_ex || ws_mret) begin
+        redirect_valid <= 1'b0;
+    end else if (br_taken) begin
+        redirect_valid  <= 1'b1;
+        redirect_target <= br_target;
+    end else if (fs_allowin) begin
+        redirect_valid <= 1'b0;
+    end
+end
+
 // Branch prediction restored — FS predicts backward branches as taken
 wire new_pc_judge;
-assign new_pc_judge = inst_b_type;
+assign new_pc_judge = inst_b_type | inst_jal_fs;
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
-                          br_taken                  ? br_target :
+                          redirect_valid            ? redirect_target :
                           (new_pc_judge)            ? new_pc    :
                           seq_pc;
 
