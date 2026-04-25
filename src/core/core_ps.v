@@ -16,16 +16,14 @@ module pre_if_stage(                                                // instructi
     input      [  31: 0]     csr_mtvec           ,
     input      [  31: 0]     csr_mepc            ,
     // IROM interface
-    // output                   inst_sram_en        ,
-    // output     [   3: 0]     inst_sram_wen       ,
-    // output     [  31: 0]     inst_sram_wdata     
     output     [  31: 0]     inst_sram_addr      ,
-    output                   redirect_pending    ,  // to FS: invalidate bubble
+    // Registered redirect from FS (breaks combinational loop)
+    input                    redirect_pending    ,
+    input      [  31: 0]     redirect_target     ,
+    // Combinational signals from FS (still needed for detection)
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
     input      [  31: 0]     new_pc              
-    //input                    flush               ,
-    //input      [ 31: 0]      flush_target      
     );
 
 //-------------------------------------------------------------
@@ -75,40 +73,18 @@ assign {
     br_target
 } = br_bus;
 
-// FS redirect detection (combinational, for registering)
-wire new_pc_judge_comb = inst_b_type | inst_jal_fs;
-
-// Register the redirect to break FS→PS→IROM→FS combinational loop
-reg         redirect_r;
-reg  [31:0] redirect_target_r;
-
-always @(posedge clk) begin
-    if (reset || br_taken || ws_ex || ws_mret) begin
-        redirect_r        <= 1'b0;
-        redirect_target_r <= 32'b0;
-    end else if (new_pc_judge_comb && !redirect_r) begin
-        redirect_r        <= 1'b1;
-        redirect_target_r <= new_pc;
-    end else begin
-        redirect_r        <= 1'b0;
-    end
-end
-
-assign redirect_pending = redirect_r;
-
+// ps_pc MUX: registered redirect replaces combinational new_pc
+// Priority: exception > mret > EXE branch > FS redirect (registered) > sequential
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           br_taken                  ? br_target :
-                          redirect_r                ? redirect_target_r :
+                          redirect_pending          ? redirect_target :
                           seq_pc;
 
 //-------------------------------------------------------------
 // exception
 //-------------------------------------------------------------
 wire                  ps_addr_error      ;
-// wire                  ps_ex              ;
-// wire    [  31: 0]     ps_epc             ;
-// wire    [  31: 0]     ps_excode          ;
 
 assign ps_addr_error    = (ps_pc[1:0] != 2'b00);
 assign ps_ex            = ps_addr_error && ps_valid;
