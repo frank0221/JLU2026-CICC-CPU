@@ -80,11 +80,13 @@ assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
 always @(posedge clk) begin
     if (reset) begin
         fs_valid <= 1'b0;
+    end else if (br_stall) begin
+        fs_valid <= 1'b0;  // Invalidate: PS sent wrong PC (redirect not registered yet)
     end else if (fs_allowin) begin
         fs_valid <= ps_to_fs_valid;
     end
 
-    if (ps_to_fs_valid && fs_allowin) begin
+    if (!br_stall && ps_to_fs_valid && fs_allowin) begin
         ps_to_fs_bus_r <= ps_to_fs_bus;
     end
 end
