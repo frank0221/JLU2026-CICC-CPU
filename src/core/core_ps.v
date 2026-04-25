@@ -70,12 +70,28 @@ assign {
     br_target
 } = br_bus;
 
+// Register EXE redirect to break EXE_compare → IROM critical path
+// Cost: mispredict penalty 3 → 4 cycles (rare, ~5% of branches)
+reg                   redirect_valid     ;
+reg     [  31: 0]     redirect_target    ;
+
+always @(posedge clk) begin
+    if (reset || ws_ex || ws_mret) begin
+        redirect_valid <= 1'b0;
+    end else if (br_taken) begin
+        redirect_valid  <= 1'b1;
+        redirect_target <= br_target;
+    end else if (fs_allowin) begin
+        redirect_valid <= 1'b0;
+    end
+end
+
 // Combinational redirect from FS (zero penalty JAL & predicted branch)
 wire new_pc_judge = inst_b_type | inst_jal_fs;
 
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
-                          br_taken                  ? br_target :
+                          redirect_valid            ? redirect_target :
                           new_pc_judge              ? new_pc    :
                           seq_pc;
 
