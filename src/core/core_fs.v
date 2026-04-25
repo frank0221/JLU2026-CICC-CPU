@@ -22,9 +22,6 @@ module if_stage(
     output     [  31: 0]     pc_next             ,
     output                   inst_b_type         ,
     output                   inst_jal_fs         ,
-    // Registered redirect: outputs to PS
-    output                   redirect_pending    ,
-    output     [  31: 0]     redirect_target     ,
     // BHT update from EXE
     input                    bht_update_en       ,
     input      [   5: 0]     bht_update_idx      ,
@@ -74,16 +71,11 @@ reg                   fs_valid           ;
 wire                  fs_ready_go        ;
 
 //-------------------------------------------------------------
-// Pipeline handshake
+// Pipeline handshake (combinational redirect — zero penalty)
 //-------------------------------------------------------------
-// "raw" valid: instruction ready, ignoring redirect bubble
-wire fs_to_ds_valid_raw = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
-// actual consumed: instruction moves from FS to DS this cycle
-wire fs_consumed = fs_to_ds_valid_raw && ds_allowin && !redirect_pending;
-
 assign fs_ready_go      = !br_stall;
-assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall || redirect_pending;
-assign fs_to_ds_valid   = fs_to_ds_valid_raw && !redirect_pending;
+assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall;
+assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
 
 always @(posedge clk) begin
     if (reset) begin
@@ -105,8 +97,6 @@ assign fs_ex            = ps_ex && fs_valid;
 //-------------------------------------------------------------
 // inst ram — distributed IROM: latch on clock edge
 //-------------------------------------------------------------
-// IROM is combinational read. When PS advances, IROM output changes
-// immediately. Must latch instruction when PS hands off to FS.
 reg     [  31: 0]     fs_inst_r          ;
 
 always @(posedge clk) begin
@@ -122,32 +112,6 @@ assign fs_inst = fs_inst_r;
 // Instruction type detection
 assign inst_jal_fs = fs_valid && (fs_inst_r[6:0] == 7'b1101111);  // JAL opcode
 assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011); // B-type opcode
-
-//-------------------------------------------------------------
-// Registered redirect (breaks FS->PS->IROM->FS combo loop)
-//-------------------------------------------------------------
-// Redirect fires ONLY after the JAL/branch instruction is consumed by DS.
-// This ensures the instruction is not lost.
-wire needs_redirect = inst_jal_fs || (inst_b_type && bht_predict_taken);
-
-reg         redirect_valid_r;
-reg  [31:0] redirect_target_r;
-
-always @(posedge clk) begin
-    if (reset || br_stall || ws_ex || ws_mret) begin
-        redirect_valid_r  <= 1'b0;
-        redirect_target_r <= 32'b0;
-    end else if (needs_redirect && fs_consumed) begin
-        // Instruction consumed this cycle, fire redirect next cycle
-        redirect_valid_r  <= 1'b1;
-        redirect_target_r <= pc_next;
-    end else begin
-        redirect_valid_r  <= 1'b0;
-    end
-end
-
-assign redirect_pending = redirect_valid_r;
-assign redirect_target  = redirect_target_r;
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
@@ -178,14 +142,13 @@ end
 assign bht_predict_taken = bht_counter_r[1];
 
 // predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
-// fw_or_bw polarity: 1 = predict NOT taken, 0 = predict TAKEN
 assign predict_taken = ~bht_predict_taken;
 
 // Branch target computation
 wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
 wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
 
-// JAL target: PC + imm_j (J-type immediate)
+// JAL target: PC + imm_j (J-type immediate) — zero penalty!
 wire [19:0] jal_imm = {fs_inst_r[31], fs_inst_r[19:12], fs_inst_r[20], fs_inst_r[30:21]};
 wire [31:0] jal_offset = {{12{jal_imm[19]}}, jal_imm, 1'b0};
 wire [31:0] jal_target = fs_pc + jal_offset;

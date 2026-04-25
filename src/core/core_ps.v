@@ -17,10 +17,7 @@ module pre_if_stage(                                                // instructi
     input      [  31: 0]     csr_mepc            ,
     // IROM interface
     output     [  31: 0]     inst_sram_addr      ,
-    // Registered redirect from FS (breaks combinational loop)
-    input                    redirect_pending    ,
-    input      [  31: 0]     redirect_target     ,
-    // Combinational signals from FS (still needed for detection)
+    // Combinational redirect from FS (zero penalty)
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
     input      [  31: 0]     new_pc              
@@ -73,12 +70,13 @@ assign {
     br_target
 } = br_bus;
 
-// ps_pc MUX: registered redirect replaces combinational new_pc
-// Priority: exception > mret > EXE branch > FS redirect (registered) > sequential
+// Combinational redirect from FS (zero penalty JAL & predicted branch)
+wire new_pc_judge = inst_b_type | inst_jal_fs;
+
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           br_taken                  ? br_target :
-                          redirect_pending          ? redirect_target :
+                          new_pc_judge              ? new_pc    :
                           seq_pc;
 
 //-------------------------------------------------------------
