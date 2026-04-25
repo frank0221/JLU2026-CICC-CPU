@@ -86,7 +86,7 @@ assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall |
 assign fs_to_ds_valid   = fs_to_ds_valid_raw && !redirect_pending;
 
 always @(posedge clk) begin
-    if (reset || redirect_pending) begin
+    if (reset) begin
         fs_valid <= 1'b0;
     end else if (fs_allowin) begin
         fs_valid <= ps_to_fs_valid;
