@@ -81,8 +81,8 @@ wire                  fs_ready_go        ;
 // so output remains valid. No need for inst_arrived!
 
 assign fs_ready_go      = !br_stall;
-assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall;
-assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
+assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall || redirect_pending;
+assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret && !redirect_pending;
 
 always @(posedge clk) begin
     if (reset || redirect_pending) begin
