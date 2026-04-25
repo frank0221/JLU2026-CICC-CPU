@@ -1,84 +1,125 @@
 # CHANGELOG
 
-## [v3.1.0] - 2026-04-23 (145MHz + 分支预测版)
+## [v15] - 2026-04-25 (200MHz, WNS=-0.364ns, 待上板)
 
-### 性能优化
-- **恢复静态分支预测**：后向分支预测跳转，前向预测不跳转
-  - EXE 阶段误预测检测：仅误预测时重定向
-  - 正确预测的分支：**0 拍惩罚**（之前 3 拍）
-  - IPC 提升约 30-50%
-
-### 频率
-- **145 MHz** (WNS +0.169ns) ✅
-
----
-
-## [v3.0.0] - 2026-04-23 (145MHz 分支EXE版)
-
-### 架构变更
-- **分支判断移到 EXE 阶段**：消除 DS 的 32 位比较组合路径
-  - DS 不再做分支比较，只传递分支类型
-  - EXE 新增分支比较+目标计算+`br_bus` 输出
-  - `myCPU.sv` 重新布线：`br_bus/br_stall` 从 EXE 输出
-  - 新增 `es_br_taken` 冲刷 DS 流水线
+### 优化
+- **注册 EXE br_taken 到 PS**: 打断 EXE 比较器→IROM 关键路径
+  - `redirect_valid/redirect_target` 寄存器延迟 1 拍应用重定向
+  - `br_stall` 保持组合逻辑立即 flush FS/DS
+  - 代价: mispredict 惩罚 3→4 拍
+- **修复 FS br_stall bug**: `br_stall` 时强制 `fs_valid=0`
+  - 防止注册重定向未生效期间的错误指令泄漏到 DS
 
 ### 频率
-- **145 MHz** (WNS +0.043ns) ✅
-- 关键路径从 DS 分支比较转移到 EXE→ALU→DRAM
+- **200MHz** WNS=-0.364ns (关键路径: DRAM→load对齐→forward→ds_to_es_bus_r)
 
 ---
 
-## [v2.0.0] - 2026-04-23 (125MHz BRAM架构版)
+## [v14] - 2026-04-25 (200MHz, WNS=-0.403ns, 板上 11.292s)
 
-### 架构变更
-- **IROM 迁移至 BRAM**: 取指模块从分布式 LUT-ROM 迁移到 Block RAM
-  - 新增 `inst_arrived` 两拍取指状态机 (`core_fs.v`)
-  - 替换 IROM IP 为 IROM_BRAM (`student_top.sv`)
-  - 消除了取指阶段的组合路径瓶颈
+### 重大优化: MS Load 前递
+- **Load 对齐从 WB 提前到 MEM**: byte/half/word 对齐在 `core_ms.v` 完成
+- **MEM 前递 load 结果**: `ms_fwd_valid` 不再排除 load, `ms_rf_data` 包含对齐后的 load 数据
+- **`ms_blk_valid` 永久为 0**: MEM 级不再阻塞 DS
+- **Load-use stall 从 2 拍降到 1 拍** ⭐
 
-### 性能优化
-- **MEM 阶段 Load 阻塞**: 新增 `ms_blk_valid` 信号
-  - 当 MEM 阶段有 Load 指令时，阻塞 DS 阶段 (`core_ds.v`)
-  - 防止 DS 使用未稳定的 DRAM 前递数据
-- **DRAM 前递路径物理隔离**: 
-  - `ms_fwd_valid` 排除 Load 指令 (`core_ms.v`)
-  - `ms_rf_data` 使用 `ms_exe_result` 替代 `ms_result`
-  - 彻底切断 DRAM→前递→分支→IROM 的组合路径
-- **MS_FWD_BLK_BUS 扩展**: 宽度从 41 → 42 位，增加 `ms_blk_valid` (`core.v`)
+### 取舍
+- DS 预计算比较移除 (与 DRAM→forward 路径冲突, WNS=-1.15ns)
+- 比较器回到 EXE 本地计算
 
-### 频率提升历程
-| 版本 | 频率 | WNS | 关键路径 |
-|------|------|-----|---------|
-| v1.0 | 50 MHz | +4.0ns | IROM 组合查表 |
-| v1.1 | 85 MHz | +0.107ns | ALU 进位链 |
-| v2.0 | **125 MHz** | **+0.204ns** | EXE→ALU→分支→PC→IROM |
-
-### 仿真验证
-- 行为仿真输出: **37000000** ✅ (所有频率点均通过)
-
-### 当前关键路径
-```
-EXE寄存器 → ALU(CARRY4×13) → 前递MUX → DS分支比较 → PC计算 → IROM地址
-25级逻辑, ~7ns 延迟
-```
+### 验证
+- 仿真: **37000000** ✅
+- 板上 (src2): **37011292** → **11.292s** (比 v10 快 0.94s, 提升 7.7%)
 
 ---
 
-## [v1.1.0] - 2026-04-22 (85MHz ALU优化版)
+## [v12] - 2026-04-25 (200MHz, WNS=+0.022ns, 板上 12.232s)
 
-### 性能优化
-- ALU 进位链优化：删除冗余 LCA 模块
-- 综合策略: Performance_Explore
-- 频率: 85MHz (WNS +0.107ns)
+### 优化
+- **BHT 64→256 entries**: 索引扩展到 PC[9:2], 减少别名冲突
+- **精细 hazard 检测**: `use_rs1/use_rs2` 信号
+  - LUI, JAL, AUIPC, ECALL 等不读寄存器的指令不再误 stall
+  - rs1/rs2 为 x0 时不 stall
+
+### 结果
+- 板上时间不变 (12.232s), 说明测试程序不触发这些模式
 
 ---
 
-## [v1.0.0] - 2026-04-22 (50MHz 基准版)
+## [v11] - 2026-04-25 (250MHz 超频, 板上 9.786s 🏆)
 
-### 初始功能
-- RV32I 完整指令集支持 (37条+)
-- 5级流水线: PS → FS → DS → ES → MS → WB
-- 分布式 IROM + BRAM DRAM
-- CSR 基础支持 (mtvec, mepc, mcause, mstatus)
-- 外设桥: LED, 数码管, 计数器
-- 仿真输出: 37000000
+### 超频验证
+- PLL 改为 250MHz, UART CLK_FREQ 同步更新
+- WNS=-0.794ns (违例但可稳定运行)
+- **板上 (src2): 9.786s** — 优于队友的 10.008s
+
+---
+
+## [v10] - 2026-04-25 (200MHz, WNS=+0.023ns ✅, 板上 12.232s)
+
+### 时序闭合版本
+- **回退注册 FS 重定向** (消除 10% IPC 损失)
+- 保留 DS 预计算比较 + 组合重定向
+- 恢复 `fs_valid` 握手逻辑, 保证不丢指令
+
+### 验证
+- **200MHz 零违例**: WNS=+0.023ns ✅
+- 板上 (src2): **12.232s** (IPC 与 v6 一致)
+
+---
+
+## [v9] - 2026-04-25 (200MHz, WNS=+0.048ns ✅, 板上 13.478s)
+
+### 首次时序闭合
+- 在 v8 基础上加入 DS 预计算比较 (`ds_beq_judge/ds_blt_judge/ds_bltu_judge`)
+- 移除 EXE 的 CARRY4 比较链
+- WNS 从 -0.223ns 跳到 +0.048ns ✅
+
+### 问题
+- 注册重定向导致 IPC 损失, 板上 13.478s
+
+---
+
+## [v8] - 2026-04-25 (200MHz, WNS=-0.223ns, 板上 13.478s)
+
+### 优化
+- **注册 FS 重定向**: `redirect_pending/redirect_target` 切断 FS→PS 组合路径
+
+### 问题
+- 每次分支预测命中也增加 1 拍惩罚, IPC 损失约 10%
+- 板上时间反而增加到 13.478s
+
+---
+
+## [v7] - 2026-04-25 (200MHz, WNS=-0.311ns, 板上 12.232s)
+
+### 核心前端优化
+- **JAL-in-FS**: JAL 在 FS 级零惩罚解析 (不进 EXE)
+- **DS 预计算分支 target**: `br_b_target` 在 DS 级计算, EXE 无加法器
+- **BHT 动态预测**: 2-bit 饱和计数器替代静态预测
+- COE 从 `test_src` 改为 `src2`
+
+### 验证
+- 板上 (src2): **12.232s**
+
+---
+
+## [v6] - 2026-04-24 (200MHz, WNS=-0.364ns, 板上 12.232s)
+
+### 队友基线
+- BHT 64 entries + 扇出复制
+- 板上 (src2): 12.232s
+- 板上 (test_src): 无记录
+
+---
+
+## [v1.0 ~ v5.1] - 2026-04-22~24
+
+### 架构演进
+- v1.0: 50MHz 初始五级流水
+- v1.1: 85MHz ALU 移位优化
+- v2.0: 125MHz IROM BRAM 迁移
+- v3.0: 145MHz 分支判断迁移至 EXE
+- v3.1: 145MHz 恢复静态分支预测
+- v4.0: 150MHz 综合策略优化
+- v5.1: 180MHz JAL-in-FS 首次引入

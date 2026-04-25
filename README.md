@@ -4,180 +4,114 @@
 
 ## 项目简介
 
-本项目实现了一个基于 `RV32I` 指令集的五级流水 CPU，并运行在 Xilinx Kintex-7 `xc7k325tffg900-2` FPGA 上。当前仓库主要保存 SoC 设计源码、约束和 Vivado IP 配置，供团队协同开发。
+本项目实现了一个基于 `RV32I` 指令集的五级流水 CPU，运行在 Xilinx Kintex-7 `xc7k325tffg900-2` FPGA 上。
+
+## 上板实测成绩
+
+> 以下结果均为 **FPGA 上板实测**，程序为 src2（正式评测程序）。
+
+| 版本 | 频率 | WNS | 板上时间 | COE | 说明 |
+|------|------|-----|---------|-----|------|
+| v6 (队友基线) | 200MHz | -0.364ns | **12.232s** | src2 | BHT + 扇出复制 |
+| v7 | 200MHz | -0.311ns | **12.232s** | src2 | +JAL-in-FS, +DS预计算target |
+| v8 | 200MHz | -0.223ns | **13.478s** | src2 | +注册FS重定向 (IPC损失大) |
+| v9 | 200MHz | +0.048ns ✅ | **13.478s** | src2 | +DS预计算比较 (时序闭合) |
+| **v10** | **200MHz** | **+0.023ns ✅** | **12.232s** | src2 | 回退注册重定向+保留DS比较 |
+| v11 (超频) | 250MHz | -0.794ns | **9.786s** 🏆 | src2 | v10超频到250MHz |
+| v12 | 200MHz | +0.022ns ✅ | **12.232s** | src2 | +BHT 256+精细hazard (无效果) |
+| v14 | 200MHz | -0.403ns | **11.292s** | src2 | +MS load前递 (IPC大幅提升) |
+| v15 | 200MHz | -0.364ns | 待测 | src2 | +注册br_taken |
+
+### 最佳成绩
+
+- **200MHz 最佳**: v14 @ 200MHz = **11.292s**（MS load前递，load-use stall 2→1拍）
+- **超频最佳**: v11 @ 250MHz = **9.786s** 🏆（超越队友的 10.008s）
 
 ## 架构概览
 
-- 五级流水：`PIF -> IF -> ID -> EXE -> MEM -> WB`
-- 片上指令存储：`IROM`
-- 片上数据存储：`DRAM_BRAM`
-- 外设桥接：`perip_bridge`
-- UART / 数码管 / 计数器等外设集成于顶层 SoC
+```
+PS → FS → DS → EXE → MEM → WB
+```
+
+### 核心微架构特性
+
+| 特性 | 说明 |
+|------|------|
+| **JAL-in-FS** | JAL 在 FS 级零惩罚解析 |
+| **BHT 动态预测** | 256 entries, 2-bit 饱和计数器, PC[9:2]索引 |
+| **DS 预计算 target** | 分支目标地址在 DS 级提前计算，EXE 无加法器 |
+| **MS load 前递** | Load 对齐提前到 MEM 级，前递 load 结果，load-use stall 1拍 |
+| **精细 hazard** | use_rs1/use_rs2 检测，避免不必要的 stall |
+| **注册 br_taken** | EXE mispredict 重定向注册到 PS，打断 EXE→IROM 关键路径 |
+
+### 分支惩罚
+
+| 指令类型 | 惩罚 |
+|----------|------|
+| 顺序执行 | 0 拍 |
+| JAL | 0 拍 (FS解析) |
+| 预测正确的 B-type | 0 拍 |
+| 预测错误的 B-type | 4 拍 (注册重定向) |
+| JALR | 4 拍 |
 
 ## 目录结构
 
 ```text
 user/
 ├─ src/
-│  ├─ core/
-│  │  ├─ myCPU.sv
-│  │  ├─ core_ps.v
-│  │  ├─ core_fs.v
-│  │  ├─ core_ds.v
-│  │  ├─ core_es.v
-│  │  ├─ core_ms.v
-│  │  ├─ core_ws.v
-│  │  ├─ core_alu.v
-│  │  ├─ core_bht.v
-│  │  ├─ core_branch_predict.v
-│  │  └─ regfile.v
-│  └─ new/
-│     ├─ top.sv
-│     ├─ student_top.sv
-│     ├─ dram_driver.sv
-│     ├─ perip_bridge.sv
-│     ├─ counter.sv
-│     ├─ uart.sv
-│     └─ display_seg.sv
-├─ data/
-│  └─ new/
-│     └─ digital_twin.xdc
-├─ ip/
-│  ├─ pll/
-│  ├─ IROM/
-│  ├─ DRAM/
-│  ├─ IROM_BRAM/
-│  └─ DRAM_BRAM/
-├─ imports/
-│  └─ test_src/
-└─ sim/
+│  ├─ core/           # CPU 核心流水线
+│  │  ├─ myCPU.sv     # 顶层互联
+│  │  ├─ core_ps.v    # Pre-IF (PC控制)
+│  │  ├─ core_fs.v    # IF (取指+BHT+JAL)
+│  │  ├─ core_ds.v    # ID (译码+前递+hazard)
+│  │  ├─ core_es.v    # EXE (执行+分支判断)
+│  │  ├─ core_ms.v    # MEM (访存+load对齐+前递)
+│  │  ├─ core_ws.v    # WB (写回)
+│  │  ├─ core_bht.v   # 256-entry BHT
+│  │  └─ regfile.v    # 寄存器文件
+│  └─ new/            # SoC 顶层和外设
+├─ data/new/          # XDC 约束
+├─ ip/                # Vivado IP (PLL, IROM, DRAM)
+└─ prj/
+   ├─ coe/            # 程序 COE 文件 (src0/src1/src2/test_src)
+   └─ bitstream/      # 生成的 bit 流
 ```
 
 ## 开发环境
 
 - Vivado `2023.2`
 - FPGA: Xilinx Kintex-7 `xc7k325tffg900-2`
-- 仿真：Vivado XSim
+- 仿真: Vivado XSim
 
-## 目前已完成的时序优化
+## 构建说明
 
-以下内容是本轮围绕 `clk_out2_pll = 200MHz` 做过的主要优化。
+### 切换 COE 程序
 
-### 1. DRAM 从外设桥中拆出
+IROM (分布式 RAM):
+```tcl
+set_property -dict [list CONFIG.coefficient_file {../../../prj/coe/<src_name>/irom.coe}] [get_ips IROM]
+synth_ip [get_ips IROM] -force
+```
 
-目标：缩短 `EXE -> bridge -> DRAM` 关键路径。
+DRAM (BRAM):
+```tcl
+set_property -dict [list CONFIG.Coe_File {../../../prj/coe/<src_name>/dram.coe}] [get_ips DRAM_BRAM]
+synth_ip [get_ips DRAM_BRAM] -force
+```
 
-已完成：
+### 超频到 250MHz
 
-- `DRAM` 访问不再经过统一的 `perip_bridge`
-- `dram_driver` 被收进 `myCPU.sv`
-- `perip_bridge.sv` 只保留 MMIO 外设访问
-- `student_top.sv` 顶层互连相应简化
-
-涉及文件：
-
-- [src/core/myCPU.sv](/E:/riscv2026/2026JYD-digital_twin/user/src/core/myCPU.sv)
-- [src/new/student_top.sv](/E:/riscv2026/2026JYD-digital_twin/user/src/new/student_top.sv)
-- [src/new/perip_bridge.sv](/E:/riscv2026/2026JYD-digital_twin/user/src/new/perip_bridge.sv)
-- [src/new/dram_driver.sv](/E:/riscv2026/2026JYD-digital_twin/user/src/new/dram_driver.sv)
-
-### 2. Store 通路前移写掩码与写数据整理
-
-目标：减少 `store` 写通路靠近 BRAM 端口前的组合逻辑。
-
-已完成：
-
-- 在 `EXE` 级提前生成写对齐后的 `wdata`
-- 提前生成 `data_sram_wstrb`
-- `dram_driver.sv` 端尽量只保留简单 BRAM 接口连接
-
-涉及文件：
-
-- [src/core/core_es.v](/E:/riscv2026/2026JYD-digital_twin/user/src/core/core_es.v)
-- [src/new/dram_driver.sv](/E:/riscv2026/2026JYD-digital_twin/user/src/new/dram_driver.sv)
-
-### 3. Load/Store 地址生成从通用 ALU 路径中拆出
-
-目标：缩短 LSU 地址生成路径。
-
-已完成：
-
-- 在 `core_es.v` 中新增独立的 `es_mem_addr`
-- `data_sram_addr` 直接使用 `es_mem_addr`
-- 地址对齐异常判断改为基于 `es_mem_addr`
-
-涉及文件：
-
-- [src/core/core_es.v](/E:/riscv2026/2026JYD-digital_twin/user/src/core/core_es.v)
-
-### 4. Load 返回链后移到 WB
-
-目标：缩短 `DRAM -> MEM/WB` 关键路径。
-
-已完成：
-
-- `MEM` 级不再完成全部 byte/halfword 对齐和符号扩展
-- 原始读数据、低位地址和 load 类型控制位打拍送到 `WB`
-- `WB` 级完成最终的 load 数据选择和符号扩展
-
-涉及文件：
-
-- [src/core/core.v](/E:/riscv2026/2026JYD-digital_twin/user/src/core/core.v)
-- [src/core/core_ms.v](/E:/riscv2026/2026JYD-digital_twin/user/src/core/core_ms.v)
-- [src/core/core_ws.v](/E:/riscv2026/2026JYD-digital_twin/user/src/core/core_ws.v)
-
-### 5. 前端物理约束尝试
-
-目标：压缩前端 `EXE/IF/IROM` 相关逻辑的物理距离。
-
-已完成：
-
-- 在 [data/new/digital_twin.xdc](/E:/riscv2026/2026JYD-digital_twin/user/data/new/digital_twin.xdc) 中加入了前端 `pblock`
-- 目前保留的是较稳定的大范围 `frontend pblock` 版本
-
-说明：
-
-- 曾尝试过更激进的小 `pblock` 拆分
-- 该方案引入了更明显的拥塞，当前已回退
-
-### 6. 前端预测链回退为静态预测
-
-目标：切掉 `IF` 级 `BHT` 异步读带来的关键路径。
-
-当前状态：
-
-- `core_fs.v` 当前使用静态“后向跳转预测 taken、前向跳转预测 not-taken”
-- `core_bht.v` 模块仍保留在工程中，但目前不作为 `IF` 级时序关键路径的一部分
-
-涉及文件：
-
-- [src/core/core_fs.v](/E:/riscv2026/2026JYD-digital_twin/user/src/core/core_fs.v)
-- [src/core/core_branch_predict.v](/E:/riscv2026/2026JYD-digital_twin/user/src/core/core_branch_predict.v)
-
-## 时序优化过程中的已知结论
-
-- 早期瓶颈主要在 `EXE -> DRAM` 写通路
-- 经过 LSU/DRAM 相关优化后，瓶颈曾转移到 `DRAM -> WB` 读返回链
-- 进一步优化后，瓶颈又集中到前端 `IF/BHT/IROM` 路径
-- 说明当前设计在 `200MHz` 下已经进入“最后几条关键路径收敛”阶段，不再是单一模块的粗暴瓶颈
-
-## 当前注意事项
-
-- 请不要提交 `.Xil/`、`.runs/`、`.cache/`、`.sim/` 等 Vivado 生成目录
-- 协同开发建议只提交：
-  - `src/`
-  - `data/new/digital_twin.xdc`
-  - `ip/**/*.xci`
-  - 必要的 `.mif/.coe`
-
-## 后续建议
-
-下一步建议按以下顺序继续推进：
-
-1. 在统一、干净的 Vivado 环境下重新跑 `200MHz` 的 `synth + impl`
-2. 读取最新 `top_timing_summary_routed.rpt`
-3. 根据新的 worst path 决定是继续压前端，还是再做一级流水切分
+```tcl
+set_property -dict [list CONFIG.CLKOUT2_REQUESTED_OUT_FREQ {250}] [get_ips pll]
+synth_ip [get_ips pll] -force
+```
+> **注意**: 同时需要将 `src/new/top.sv` 中 UART 的 `.CLK_FREQ` 改为 `250000000`。
 
 ## 变更记录
 
-更详细的阶段性记录见 [CHANGELOG.md](./CHANGELOG.md)。
+详见 [CHANGELOG.md](./CHANGELOG.md)。
+
+## 注意事项
+
+- 请不要提交 `.Xil/`、`.runs/`、`.cache/`、`.sim/` 等 Vivado 生成目录
+- 协同开发建议只提交：`src/`、`data/`、`ip/**/*.xci`、`prj/coe/`
