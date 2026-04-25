@@ -22,6 +22,8 @@ module if_stage(
     output     [  31: 0]     pc_next             ,
     output                   inst_b_type         ,
     output                   inst_jal_fs         ,
+    // Registered redirect bubble
+    input                    redirect_pending    ,
     // BHT update from EXE
     input                    bht_update_en       ,
     input      [   5: 0]     bht_update_idx      ,
@@ -83,7 +85,7 @@ assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall;
 assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
 
 always @(posedge clk) begin
-    if (reset) begin
+    if (reset || redirect_pending) begin
         fs_valid <= 1'b0;
     end else if (fs_allowin) begin
         fs_valid <= ps_to_fs_valid;

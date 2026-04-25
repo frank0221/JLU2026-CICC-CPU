@@ -20,6 +20,7 @@ module pre_if_stage(                                                // instructi
     // output     [   3: 0]     inst_sram_wen       ,
     // output     [  31: 0]     inst_sram_wdata     
     output     [  31: 0]     inst_sram_addr      ,
+    output                   redirect_pending    ,  // to FS: invalidate bubble
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
     input      [  31: 0]     new_pc              
@@ -74,13 +75,31 @@ assign {
     br_target
 } = br_bus;
 
-// Branch prediction restored — FS predicts backward branches as taken
-wire new_pc_judge;
-assign new_pc_judge = inst_b_type | inst_jal_fs;
+// FS redirect detection (combinational, for registering)
+wire new_pc_judge_comb = inst_b_type | inst_jal_fs;
+
+// Register the redirect to break FS→PS→IROM→FS combinational loop
+reg         redirect_r;
+reg  [31:0] redirect_target_r;
+
+always @(posedge clk) begin
+    if (reset || br_taken || ws_ex || ws_mret) begin
+        redirect_r        <= 1'b0;
+        redirect_target_r <= 32'b0;
+    end else if (new_pc_judge_comb && !redirect_r) begin
+        redirect_r        <= 1'b1;
+        redirect_target_r <= new_pc;
+    end else begin
+        redirect_r        <= 1'b0;
+    end
+end
+
+assign redirect_pending = redirect_r;
+
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           br_taken                  ? br_target :
-                          (new_pc_judge)            ? new_pc    :
+                          redirect_r                ? redirect_target_r :
                           seq_pc;
 
 //-------------------------------------------------------------

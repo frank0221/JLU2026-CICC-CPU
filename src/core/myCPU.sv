@@ -57,6 +57,7 @@ wire                                 bht_update_taken   ;
 wire [31:0] pc_next;
 wire        inst_b_type;
 wire        inst_jal_fs;
+wire        redirect_pending;
 wire        pre_taken;
 wire [31:0] data_sram_addr;
 wire        data_sram_wen;
@@ -113,6 +114,7 @@ pre_if_stage pre_if_stage(
     .csr_mtvec      (csr_mtvec      ),
     // inst sram interface
     .inst_sram_addr (irom_addr ),//o,32
+    .redirect_pending(redirect_pending),
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
     .new_pc(pc_next)
@@ -144,6 +146,7 @@ if_stage if_stage(
     .pc_next(pc_next),
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
+    .redirect_pending(redirect_pending),
     // BHT update from EXE
     .bht_update_en   (bht_update_en   ),
     .bht_update_idx  (bht_update_idx  ),
