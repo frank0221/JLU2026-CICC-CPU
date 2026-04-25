@@ -87,7 +87,25 @@ wire                  ms_mret            ;
 wire    [  31: 0]     ms_excode          ;
 wire    [  31: 0]     ms_epc             ;
 
-assign ms_result        = ms_exe_result;
+// Load alignment — moved from WS to MS for early forwarding
+wire [1:0]  ms_ld_addr      = ms_exe_result[1:0];
+
+wire [7:0]  ms_raw_byte     = (ms_ld_addr == 2'b00) ? ms_data_sram_rdata[ 7: 0] :
+                              (ms_ld_addr == 2'b01) ? ms_data_sram_rdata[15: 8] :
+                              (ms_ld_addr == 2'b10) ? ms_data_sram_rdata[23:16] :
+                                                      ms_data_sram_rdata[31:24] ;
+
+wire [15:0] ms_raw_halfword = ms_ld_addr[1] ? ms_data_sram_rdata[31:16]
+                                            : ms_data_sram_rdata[15: 0] ;
+
+wire [31:0] ms_load_result  = ms_inst_lw  ? ms_data_sram_rdata :
+                              ms_inst_lhu ? {16'b0, ms_raw_halfword} :
+                              ms_inst_lh  ? {{16{ms_raw_halfword[15]}}, ms_raw_halfword} :
+                              ms_inst_lbu ? {24'b0, ms_raw_byte} :
+                              ms_inst_lb  ? {{24{ms_raw_byte[7]}}, ms_raw_byte} :
+                                            32'b0;
+
+assign ms_result        = ms_res_from_mem ? ms_load_result : ms_exe_result;
 assign ms_gpr_strb = {4{ms_gpr_we}};
 
 assign ms_to_ws_bus = {
@@ -140,25 +158,17 @@ wire    [ 3: 0]     ms_fwd_valid       ;
 wire    [ 4: 0]     ms_rf_dest         ;
 wire    [31: 0]     ms_rf_data         ;
 
-// Don't forward from MS when it's a Load — DS is already stalled by ms_blk_valid,
-// and excluding Load here breaks the DRAM→forward→branch→IROM combinational path
-assign ms_fwd_valid     = {4{ ms_valid && !ms_res_from_mem }} & ms_gpr_strb;
+// Forward ALL results including loads (load alignment is now done in MS)
+assign ms_fwd_valid     = {4{ ms_valid && ms_gpr_we }} & ms_gpr_strb;
 assign ms_rf_dest       = ms_dest;
-// Use ms_exe_result instead of ms_result to physically cut DRAM path from forward MUX.
-// For non-Load: ms_result == ms_exe_result (same value).
-// For Load: ms_fwd_valid == 0 anyway, so this value is never selected.
-assign ms_rf_data       = ms_exe_result;
+assign ms_rf_data       = ms_result;  // includes aligned load data!
 
-// Block DS when MEM stage has a Load — prevents long combinational path
-// from DRAM→Load_align→forward→branch_compare→PC→IROM
-wire                ms_blk_valid;
-assign ms_blk_valid     = ms_valid && ms_res_from_mem;
-
+// No more ms_blk_valid! Load-use stall reduced from 2 to 1 cycle.
 assign ms_fwd_blk_bus = {
     ms_fwd_valid,   // 41:38
     ms_rf_dest,     // 37:33
     ms_rf_data,     // 32:1
-    ms_blk_valid    // 0:0
+    1'b0            // 0:0  (ms_blk_valid = 0, never blocks)
 };
 
 //-------------------------------------------------------------
@@ -180,7 +190,6 @@ assign ms_epc           = es_epc;
 //-------------------------------------------------------------
 // data ram
 //-------------------------------------------------------------
-wire    [   1: 0]     ms_ld_addr         ;
-assign ms_ld_addr       = ms_exe_result[1:0];
+// ms_ld_addr moved above for load alignment
 
 endmodule
