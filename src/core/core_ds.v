@@ -88,8 +88,16 @@ assign {
     ds_pc
 }               = fs_to_ds_bus_r;
 
-// to es — expanded for branch-in-EXE + prediction
+// to es — expanded for branch-in-EXE + prediction + pre-computed comparisons
+// Pre-compute branch comparison results in DS to remove comparator from EXE critical path
+wire ds_beq_judge  = (rs1_value == rs2_value);
+wire ds_blt_judge  = ($signed(rs1_value) < $signed(rs2_value));
+wire ds_bltu_judge = (rs1_value < rs2_value);
+
 assign ds_to_es_bus                 = {
+    ds_bltu_judge,                                                  //386:386 (pre-computed)
+    ds_blt_judge ,                                                  //385:385 (pre-computed)
+    ds_beq_judge ,                                                  //384:384 (pre-computed)
     fw_or_bw     ,                                                  //383:383 (branch prediction)
     br_b_target  ,                                                  //382:351 (32 bits, pre-computed)
     inst_jal     ,                                                  //350:350

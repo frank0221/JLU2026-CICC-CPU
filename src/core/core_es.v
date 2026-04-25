@@ -94,8 +94,15 @@ wire                  es_inst_bltu       ;
 wire                  es_inst_bgeu       ;
 wire    [  31: 0]     es_br_b_target     ;  // pre-computed in DS
 wire                  es_fw_or_bw        ;
+// Pre-computed branch comparison results from DS
+wire                  es_beq_judge       ;
+wire                  es_blt_judge       ;
+wire                  es_bltu_judge      ;
 
 assign {
+    es_bltu_judge   ,                                               //386:386
+    es_blt_judge    ,                                               //385:385
+    es_beq_judge    ,                                               //384:384
     es_fw_or_bw     ,                                               //383:383
     es_br_b_target  ,                                               //382:351
     es_inst_jal     ,                                               //350:350
@@ -244,10 +251,10 @@ assign es_fwd_blk_bus = {
 wire                  es_inst_jalr;
 assign es_inst_jalr    = es_inst_jl && !es_inst_jal;
 
-// Branch comparison
-wire beq_judge  = (es_rs1_value == es_rs2_value);
-wire blt_judge  = ($signed(es_rs1_value) < $signed(es_rs2_value));
-wire bltu_judge = (es_rs1_value < es_rs2_value);
+// Branch comparison — use pre-computed results from DS (no comparator in EXE!)
+wire beq_judge  = es_beq_judge;
+wire blt_judge  = es_blt_judge;
+wire bltu_judge = es_bltu_judge;
 
 // Keep redirect and BHT update on separate nets so the placer can
 // duplicate this branch logic more aggressively on the IF/BHT fanout.
