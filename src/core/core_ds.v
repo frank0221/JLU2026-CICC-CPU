@@ -150,13 +150,21 @@ assign ds_to_es_bus                 = {
 reg                   ds_valid           ;
 wire                  ds_ready_go        ;
 wire                  es_blk_valid       ;
+wire                  use_rs1            ;
+wire                  use_rs2            ;
 
 wire    [   4: 0]     rs1                ;
 wire    [   4: 0]     rs2                ;
 wire    [   4: 0]     es_rf_dest         ;
 
-assign ds_ready_go      = !(es_blk_valid && (rs1 == es_rf_dest || rs2 == es_rf_dest))
-                         && !(ms_blk_valid && (rs1 == ms_rf_dest || rs2 == ms_rf_dest));
+// Fine-grained hazard: only stall when instruction actually uses the register
+wire es_hazard_rs1 = use_rs1 && (rs1 != 5'b0) && (rs1 == es_rf_dest);
+wire es_hazard_rs2 = use_rs2 && (rs2 != 5'b0) && (rs2 == es_rf_dest);
+wire ms_hazard_rs1 = use_rs1 && (rs1 != 5'b0) && (rs1 == ms_rf_dest);
+wire ms_hazard_rs2 = use_rs2 && (rs2 != 5'b0) && (rs2 == ms_rf_dest);
+
+assign ds_ready_go      = !(es_blk_valid && (es_hazard_rs1 || es_hazard_rs2))
+                         && !(ms_blk_valid && (ms_hazard_rs1 || ms_hazard_rs2));
 assign ds_allowin       = !ds_valid || ds_ready_go && es_allowin;
 assign ds_to_es_valid   = ds_valid && ds_ready_go && !ws_mret && !ws_ex && !es_br_taken;
 always @(posedge clk) begin
@@ -376,6 +384,14 @@ assign inst_i_type      = inst_lb | inst_lh | inst_lw | inst_lbu | inst_lhu | in
                           inst_slti | inst_sltiu | inst_xori | inst_ori | inst_andi | inst_jalr;
 assign inst_s_type      = inst_sb | inst_sh | inst_sw;
 assign inst_b_type      = inst_beq | inst_bne | inst_blt | inst_bge | inst_bltu | inst_bgeu;
+// Fine-grained register usage: avoid unnecessary hazard stalls
+assign use_rs1          = ~(inst_jal | inst_lui | inst_auipc | inst_fence_i | inst_ecall |
+                            inst_ebreak | inst_mret | inst_wfi | inst_csrrwi | inst_csrrsi |
+                            inst_csrrci);
+assign use_rs2          = inst_add | inst_sub | inst_slt | inst_sltu | inst_and | inst_or |
+                          inst_xor | inst_sll | inst_srl | inst_sra | inst_sb | inst_sh |
+                          inst_sw | inst_beq | inst_bne | inst_blt | inst_bge | inst_bltu |
+                          inst_bgeu;
 assign rs1_is_4         = inst_jal | inst_jalr;
 assign rs1_is_imm_u     = inst_lui | inst_auipc;
 assign rs2_is_imm       = inst_addi | inst_slti | inst_sltiu | inst_andi | inst_ori | inst_xori |

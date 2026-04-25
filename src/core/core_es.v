@@ -23,7 +23,7 @@ module exe_stage(
     output                                   es_br_taken         ,
     // BHT update
     output                                   bht_update_en       ,
-    output     [   5: 0]                     bht_update_idx      ,
+    output     [   7: 0]                     bht_update_idx      ,
     output                                   bht_update_taken    ,
     // DRAM interface
     output                   data_sram_wen        ,
@@ -301,7 +301,7 @@ assign br_bus = {es_br_taken, es_br_target};
 
 // BHT update: send actual result back to BHT when branch resolves
 assign bht_update_en    = es_is_branch & es_valid & !ws_ex & !ws_mret;
-assign bht_update_idx   = es_pc[7:2];
+assign bht_update_idx   = es_pc[9:2];
 assign bht_update_taken = es_actual_taken_update;
 
 //-------------------------------------------------------------

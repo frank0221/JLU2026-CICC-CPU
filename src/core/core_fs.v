@@ -24,7 +24,7 @@ module if_stage(
     output                   inst_jal_fs         ,
     // BHT update from EXE
     input                    bht_update_en       ,
-    input      [   5: 0]     bht_update_idx      ,
+    input      [   7: 0]     bht_update_idx      ,
     input                    bht_update_taken
 );
 
@@ -124,7 +124,7 @@ wire       predict_taken;
 branch_history_table u_bht(
     .clk           (clk              ),
     .reset         (reset            ),
-    .rd_idx        (ps_pc_in[7:2]    ),
+    .rd_idx        (ps_pc_in[9:2]    ),
     .rd_counter    (bht_counter      ),
     .wr_en         (bht_update_en    ),
     .wr_idx        (bht_update_idx   ),

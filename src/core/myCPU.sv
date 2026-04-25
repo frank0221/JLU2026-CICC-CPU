@@ -52,7 +52,7 @@ wire    [`ES_FWD_BLK_BUS_WD -1:0]   es_fwd_blk_bus     ;
 wire    [`MS_FWD_BLK_BUS_WD -1:0]   ms_fwd_blk_bus     ;
 wire                                 es_br_taken        ;
 wire                                 bht_update_en      ;
-wire [5:0]                           bht_update_idx     ;
+wire [7:0]                           bht_update_idx     ;
 wire                                 bht_update_taken   ;
 wire [31:0] pc_next;
 wire        inst_b_type;
