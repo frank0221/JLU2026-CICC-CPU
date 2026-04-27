@@ -22,6 +22,7 @@ module if_stage(
     output     [  31: 0]     pc_next             ,
     output                   inst_b_type         ,
     output                   inst_jal_fs         ,
+    output                   inst_jalr_ras       ,
     // BHT update from EXE
     input                    bht_update_en       ,
     input      [   7: 0]     bht_update_idx      ,
@@ -58,6 +59,8 @@ wire                  fs_ex              ;
 assign fs_pc            = ps_pc;
 
 assign fs_to_ds_bus = {
+    ras_predict,                                                    //162
+    ras_predict ? ras_top : 32'b0,                                  //161:130
     predict_taken,                                                  //129
     fs_epc,                                                         //128:97
     fs_excode,                                                      //96:65
@@ -115,6 +118,53 @@ assign fs_inst = fs_inst_r;
 assign inst_jal_fs = fs_valid && (fs_inst_r[6:0] == 7'b1101111);  // JAL opcode
 assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011); // B-type opcode
 
+// JALR detection for RAS
+wire inst_jalr_fs  = fs_valid && (fs_inst_r[6:0] == 7'b1100111);  // JALR opcode
+wire [4:0] fs_rd   = fs_inst_r[11:7];
+wire [4:0] fs_rs1  = fs_inst_r[19:15];
+
+// RISC-V link registers: x1 (ra) and x5 (t0/alternate link)
+wire fs_rd_is_link  = (fs_rd  == 5'd1) || (fs_rd  == 5'd5);
+wire fs_rs1_is_link = (fs_rs1 == 5'd1) || (fs_rs1 == 5'd5);
+
+// RAS push: JAL/JALR with rd = link register (function call)
+// Only commit to stack when instruction is consumed by DS
+wire ras_push_commit = (inst_jal_fs || inst_jalr_fs) && fs_rd_is_link
+                     && fs_to_ds_valid;
+
+// RAS pop: JALR with rs1 = link register, rd != link (function return)
+// Prediction is immediate (combinational), but stack pop on consume only
+wire ras_pop_detect  = inst_jalr_fs && fs_rs1_is_link && !fs_rd_is_link;
+wire ras_pop_commit  = ras_pop_detect && fs_to_ds_valid;
+
+//-------------------------------------------------------------
+// 4-entry Return Address Stack (RAS)
+//-------------------------------------------------------------
+reg [31:0] ras_stack [0:3];
+reg [ 1:0] ras_ptr;  // top-of-stack pointer
+
+wire [31:0] ras_top = ras_stack[ras_ptr - 2'd1];  // peek top
+wire        ras_valid = (ras_ptr != 2'd0);         // not empty
+wire        ras_predict = ras_pop_detect && ras_valid && fs_valid;
+
+always @(posedge clk) begin
+    if (reset) begin
+        ras_ptr <= 2'd0;
+        ras_stack[0] <= 32'b0;
+        ras_stack[1] <= 32'b0;
+        ras_stack[2] <= 32'b0;
+        ras_stack[3] <= 32'b0;
+    end else if (ras_push_commit && ras_pop_commit) begin
+        // Simultaneous push+pop (e.g. jalr x1, x1, 0): replace top
+        ras_stack[ras_ptr - 2'd1] <= fs_pc + 32'd4;
+    end else if (ras_push_commit) begin
+        ras_stack[ras_ptr] <= fs_pc + 32'd4;
+        ras_ptr <= ras_ptr + 2'd1;
+    end else if (ras_pop_commit && ras_valid) begin
+        ras_ptr <= ras_ptr - 2'd1;
+    end
+end
+
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
 //-------------------------------------------------------------
@@ -155,8 +205,13 @@ wire [19:0] jal_imm = {fs_inst_r[31], fs_inst_r[19:12], fs_inst_r[20], fs_inst_r
 wire [31:0] jal_offset = {{12{jal_imm[19]}}, jal_imm, 1'b0};
 wire [31:0] jal_target = fs_pc + jal_offset;
 
-assign pc_next = inst_jal_fs                          ? jal_target          :
-                 (inst_b_type && bht_predict_taken)    ? (fs_pc + br_offset) :
-                                                         (fs_pc + 32'd4)    ;
+// PC next priority: RAS > JAL > BHT branch > sequential
+assign pc_next = ras_predict                          ? ras_top              :
+                 inst_jal_fs                          ? jal_target           :
+                 (inst_b_type && bht_predict_taken)   ? (fs_pc + br_offset)  :
+                                                        (fs_pc + 32'd4)     ;
+
+// RAS prediction signal for PS
+assign inst_jalr_ras = ras_predict;
 
 endmodule

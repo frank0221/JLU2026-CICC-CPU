@@ -20,7 +20,8 @@ module pre_if_stage(                                                // instructi
     // Combinational redirect from FS (zero penalty)
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
-    input      [  31: 0]     new_pc              
+    input      [  31: 0]     new_pc              ,
+    input                    inst_jalr_ras       
     );
 
 //-------------------------------------------------------------
@@ -87,7 +88,7 @@ always @(posedge clk) begin
 end
 
 // Combinational redirect from FS (zero penalty JAL & predicted branch)
-wire new_pc_judge = inst_b_type | inst_jal_fs;
+wire new_pc_judge = inst_b_type | inst_jal_fs | inst_jalr_ras;
 
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :

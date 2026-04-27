@@ -79,8 +79,12 @@ reg     [`FS_TO_DS_BUS_WD -1:0]     fs_to_ds_bus_r     ;
 
 wire                 fw_or_bw       ;
 wire                 predict_taken  ;
+wire                 ds_ras_predicted;
+wire    [31:0]       ds_ras_target  ;
 assign {
-    fw_or_bw,
+    ds_ras_predicted,                                               //162
+    ds_ras_target,                                                  //161:130
+    fw_or_bw,                                                       //129
     fs_epc,                                                         //128:97
     fs_excode,                                                      //96:65
     fs_ex   ,                                                       //64:64
@@ -88,8 +92,10 @@ assign {
     ds_pc
 }               = fs_to_ds_bus_r;
 
-// to es — expanded for branch-in-EXE + prediction
+// to es — expanded for branch-in-EXE + prediction + RAS
 assign ds_to_es_bus                 = {
+    ds_ras_predicted,                                               //416 (RAS prediction)
+    ds_ras_target,                                                  //415:384 (RAS target, 32 bits)
     fw_or_bw     ,                                                  //383:383 (branch prediction)
     br_b_target  ,                                                  //382:351 (32 bits, pre-computed)
     inst_jal     ,                                                  //350:350

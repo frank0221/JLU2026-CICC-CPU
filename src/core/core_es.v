@@ -95,7 +95,12 @@ wire                  es_inst_bgeu       ;
 wire    [  31: 0]     es_br_b_target     ;  // pre-computed in DS
 wire                  es_fw_or_bw        ;
 
+wire                  es_ras_predicted   ;  // RAS prediction active
+wire    [  31: 0]     es_ras_target      ;  // RAS predicted return address
+
 assign {
+    es_ras_predicted,                                               //416
+    es_ras_target   ,                                               //415:384
     es_fw_or_bw     ,                                               //383:383
     es_br_b_target  ,                                               //382:351
     es_inst_jal     ,                                               //350:350
@@ -274,15 +279,19 @@ wire es_predicted_taken = ~es_fw_or_bw;
 wire es_is_branch = es_inst_beq | es_inst_bne | es_inst_blt | es_inst_bge | es_inst_bltu | es_inst_bgeu;
 wire es_mispredict = es_is_branch && (es_actual_taken_redirect != es_predicted_taken);
 
-// Only redirect on mispredict or JALR (JAL is resolved in FS, no redirect needed)
-assign es_br_taken = (es_mispredict | es_inst_jalr)
+// JALR mispredict: compare RAS prediction with actual target
+wire [31:0] jalr_offset = {{20{es_imm[11]}}, es_imm};
+wire [31:0] jalr_target = (es_rs1_value + jalr_offset) & ~32'h1;
+wire jalr_ras_hit = es_ras_predicted && (es_ras_target == jalr_target);
+
+// Only redirect on mispredict or JALR-without-RAS-hit
+assign es_br_taken = ((es_mispredict) | (es_inst_jalr & !jalr_ras_hit))
                    & es_valid & !ws_ex & !ws_mret;
 
 assign br_stall = es_br_taken;
 
 // Branch target calculation (JAL in FS, br_b_target pre-computed in DS)
-wire [31:0] jalr_offset = {{20{es_imm[11]}}, es_imm};
-wire [31:0] jalr_target = (es_rs1_value + jalr_offset) & ~32'h1;
+// jalr_offset and jalr_target are already computed above for RAS check
 
 // Correct PC for mispredicted branches (es_br_b_target from DS, no adder!)
 wire [31:0] es_correct_pc = es_actual_taken_redirect ? es_br_b_target : (es_pc + 32'd4);
