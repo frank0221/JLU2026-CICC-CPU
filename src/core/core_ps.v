@@ -24,6 +24,8 @@ module pre_if_stage(                                                // instructi
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
     input                    inst_jalr_ras       ,
+    input                    ds_dual_redirect    ,
+    input      [  31: 0]     ds_dual_redirect_pc ,
     input      [  31: 0]     new_pc              
     //input                    flush               ,
     //input      [ 31: 0]      flush_target      
@@ -81,9 +83,9 @@ assign {
 always @(posedge clk) begin
     if (reset || ws_ex || ws_mret) begin
         redirect_valid <= 1'b0;
-    end else if (br_taken) begin
+    end else if (br_taken || ds_dual_redirect) begin
         redirect_valid  <= 1'b1;
-        redirect_target <= br_target;
+        redirect_target <= ds_dual_redirect ? ds_dual_redirect_pc : br_target;
     end else if (fs_allowin) begin
         redirect_valid <= 1'b0;
     end

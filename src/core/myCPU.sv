@@ -65,6 +65,8 @@ wire [31:0] pc_next;
 wire        inst_b_type;
 wire        inst_jal_fs;
 wire        inst_jalr_ras;
+wire        ds_dual_redirect;
+wire [31:0] ds_dual_redirect_pc;
 wire        pre_taken;
 wire [31:0] es_data_sram_addr;
 wire        es_data_sram_wen;
@@ -130,7 +132,9 @@ pre_if_stage pre_if_stage(
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
     .new_pc(pc_next),
-    .inst_jalr_ras(inst_jalr_ras)
+    .inst_jalr_ras(inst_jalr_ras),
+    .ds_dual_redirect(ds_dual_redirect),
+    .ds_dual_redirect_pc(ds_dual_redirect_pc)
     //.flush(flush),
     //.flush_target(flush_target)
 );
@@ -161,6 +165,7 @@ if_stage if_stage(
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
     .inst_jalr_ras(inst_jalr_ras),
+    .ds_dual_redirect(ds_dual_redirect),
     // BHT update from EXE
     .bht_update_en   (bht_update_en   ),
     .bht_update_idx  (bht_update_idx  ),
@@ -189,6 +194,9 @@ id_stage id_stage(
     .ws_mret        (ws_mret        ),
     // branch flush from EXE
     .es_br_taken    (es_br_taken    ),
+    // dual-issue mispredict redirect
+    .ds_dual_redirect   (ds_dual_redirect   ),
+    .ds_dual_redirect_pc(ds_dual_redirect_pc),
     // forward & block
     .es_fwd_blk_bus (es_fwd_blk_bus ),
     .late_fwd_blk_bus(late_fwd_blk_bus),

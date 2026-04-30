@@ -24,6 +24,8 @@ module if_stage(
     output                   inst_b_type         ,
     output                   inst_jal_fs         ,
     output                   inst_jalr_ras       ,
+    // dual-issue mispredict flush from DS
+    input                    ds_dual_redirect    ,
     // BHT update from EXE
     input                    bht_update_en       ,
     input      [   7: 0]     bht_update_idx      ,
@@ -84,7 +86,7 @@ assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
 always @(posedge clk) begin
     if (reset) begin
         fs_valid <= 1'b0;
-    end else if (br_stall) begin
+    end else if (br_stall || ds_dual_redirect) begin
         fs_valid <= 1'b0;
     end else if (fs_allowin) begin
         fs_valid <= ps_to_fs_valid;
@@ -143,19 +145,9 @@ wire inst_b_is_alu = (opcode_b == 7'b0110011) |  // R-type ALU
                      (opcode_b == 7'b0110111) |  // LUI
                      (opcode_b == 7'b0010111);   // AUIPC
 
-// RAW hazard check: inst_A.rd == inst_B.rs1 or inst_B.rs2
-wire [4:0] rd_a  = fs_inst_r[11:7];
-wire [4:0] rs1_b = fs_inst_b_r[19:15];
-wire [4:0] rs2_b = fs_inst_b_r[24:20];
-wire raw_hazard = (rd_a != 5'b0) && ((rd_a == rs1_b) || (rd_a == rs2_b));
-
-// WAW check: inst_A.rd == inst_B.rd (both write same register)
-wire [4:0] rd_b = fs_inst_b_r[11:7];
-wire waw_hazard = (rd_a != 5'b0) && (rd_a == rd_b);
-
-// Final dual-issue decision at FS level
-wire fs_dual_valid = fs_valid && !inst_a_blocks_b && inst_b_is_alu &&
-                     !raw_hazard && !waw_hazard;
+// Final dual-issue decision at FS level (opcode-only, fast for pc_next)
+// RAW/WAW checks moved to DS — DS will redirect if speculation fails
+wire fs_dual_valid = fs_valid && !inst_a_blocks_b && inst_b_is_alu;
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction

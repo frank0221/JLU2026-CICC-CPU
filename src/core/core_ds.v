@@ -20,6 +20,9 @@ module id_stage(
     input                    ws_mret             ,
     // branch flush from EXE
     input                    es_br_taken         ,
+    // dual-issue mispredict redirect
+    output                   ds_dual_redirect    ,
+    output     [  31: 0]     ds_dual_redirect_pc ,
     // forword & block from es
     input      [`ES_FWD_BLK_BUS_WD -1:0]     es_fwd_blk_bus      ,
     // forword & block from agu/mem
@@ -683,9 +686,22 @@ wire [31:0] slot_b_src2 = inst_b_lui                  ? 32'b0 :
                           (inst_b_i_alu && !inst_b_is_shift_imm) ? {{20{imm_i_b[11]}}, imm_i_b} :
                           rs2_value_b;
 
-// Slot B valid and gpr_we
-wire slot_b_valid_ds = fs_dual_valid_r && ds_valid;
-wire slot_b_gpr_we   = fs_dual_valid_r;  // ALU-only always writes
+// Intra-pair RAW/WAW check (moved from FS for timing)
+wire [4:0] rd_a_ds  = ds_inst[11:7];
+wire [4:0] rs1_b_ds = ds_inst_b[19:15];
+wire [4:0] rs2_b_ds = ds_inst_b[24:20];
+wire [4:0] rd_b_ds  = ds_inst_b[11:7];
+wire intra_raw = (rd_a_ds != 5'b0) && ((rd_a_ds == rs1_b_ds) || (rd_a_ds == rs2_b_ds));
+wire intra_waw = (rd_a_ds != 5'b0) && (rd_a_ds == rd_b_ds);
+wire intra_hazard = intra_raw || intra_waw;
+
+// Slot B valid and gpr_we (kill Slot B on intra-pair hazard)
+wire slot_b_valid_ds = fs_dual_valid_r && ds_valid && !intra_hazard;
+wire slot_b_gpr_we   = fs_dual_valid_r && !intra_hazard;
+
+// Dual mispredict redirect: FS predicted dual (+8) but DS kills Slot B
+assign ds_dual_redirect    = fs_dual_valid_r && ds_valid && intra_hazard && ds_ready_go && es_allowin;
+assign ds_dual_redirect_pc = ds_pc + 32'd4;
 
 endmodule
 
