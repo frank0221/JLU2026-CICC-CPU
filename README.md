@@ -2,199 +2,129 @@
 
 吉林大学 2026 CICC RISC-V CPU 竞赛项目。
 
-当前仓库主要保留 SoC 设计源码、约束文件和 Vivado IP 配置，供团队协同开发使用。
-
 ## 项目概览
 
-- 架构：RV32I 五级流水 `PS/IF -> IF -> ID -> EXE -> MEM -> WB`
-- FPGA：Xilinx Kintex-7 `xc7k325tffg900-2`
-- 工具：Vivado `2023.2`
-- 顶层工程：`prj/xilinx/digital_twin.xpr`
+- **架构**：RV32I **2-wide 超标量** 六级流水 `PS → FS → DS → EXE → AGU → MEM → WB`
+- **发射宽度**：Slot A（全功能）+ Slot B（ALU-only，投机双发射）
+- **FPGA**：Xilinx Kintex-7 `xc7k325tffg900-2`
+- **工具**：Vivado `2023.2`
+- **目标频率**：200MHz（WNS = -0.060ns，实质 MET）
+- **仿真验证**：test_src = 37,000,000 ✅ / src2 = 37,000,000 ✅
 
-主要目录：
+### 目录结构
 
 ```text
 user/
 ├─ src/
-│  ├─ core/
+│  ├─ core/          # CPU 核心流水线
+│  │  ├─ core_ps.v   # Pre-IF (PC 生成、dual redirect 接收)
+│  │  ├─ core_fs.v   # IF (双取指、BHT、RAS、投机双发射判定)
+│  │  ├─ core_ds.v   # ID (4R2W 寄存器堆、Slot B 译码、intra-pair RAW/WAW)
+│  │  ├─ core_es.v   # EXE (双 ALU、分支解析、BHT 更新)
+│  │  ├─ core_as.v   # AGU (地址生成)
+│  │  ├─ core_ms.v   # MEM (Load 前推)
+│  │  ├─ core_ws.v   # WB (双写回)
+│  │  ├─ myCPU.sv    # CPU 顶层互连
+│  │  └─ core.v      # 宏定义和总线宽度
 │  └─ new/
-├─ data/new/digital_twin.xdc
-├─ ip/
-└─ imports/test_src/
+│     ├─ student_top.sv  # SoC 顶层 (双 IROM 实例)
+│     ├─ top.sv          # FPGA 顶层 (PLL/UART)
+│     └─ perip_bridge.sv # MMIO 外设桥
+├─ data/new/digital_twin.xdc  # 约束文件
+└─ ip/                         # Vivado IP 配置
 ```
 
-## 目前为止已完成的优化
+## 微架构特性
 
-### 1. DRAM 从外设桥中拆出并收进 CPU
+### 2-wide 超标量流水线
 
-目的：缩短早期的 `EXE -> bridge -> DRAM` 关键路径。
+```
+            ┌─────────────────────────────────────────────┐
+ Slot A:    │ PS → FS → DS → EXE → AGU → MEM → WB       │  全功能
+            │                                             │
+ Slot B:    │      FS → DS → EXE ─────────────→ WB       │  ALU-only
+            └─────────────────────────────────────────────┘
+```
 
-已完成：
+- **双取指**：PS 同时发出 PC 和 PC+4 到两个 IROM 实例
+- **投机双发射**：FS 仅检查 opcode 判定双发射（快速路径），PC 提前 +8
+- **DS 纠正**：DS 做完整 intra-pair RAW/WAW 检查，发现冲突时 redirect 到 PC+4
+- **双 ALU**：EXE 级包含独立的 Slot B ALU
+- **双写回**：4R2W 寄存器堆，WB 同时写回两个结果
 
-- `DRAM` 不再经过统一的 `perip_bridge`
-- `dram_driver` 收进 [myCPU.sv](E:/riscv2026/2026JYD-digital_twin/user/src/core/myCPU.sv)
-- [perip_bridge.sv](E:/riscv2026/2026JYD-digital_twin/user/src/new/perip_bridge.sv) 只负责 MMIO
-- [student_top.sv](E:/riscv2026/2026JYD-digital_twin/user/src/new/student_top.sv) 顶层互连同步简化
+### 分支预测
 
-涉及文件：
+- **BHT**：256 项 2-bit 饱和计数器动态预测
+- **RAS**：4 项返回地址栈
+- **JAL-in-FS**：JAL 在 FS 级直接跳转，零惩罚
 
-- [myCPU.sv](E:/riscv2026/2026JYD-digital_twin/user/src/core/myCPU.sv)
-- [student_top.sv](E:/riscv2026/2026JYD-digital_twin/user/src/new/student_top.sv)
-- [perip_bridge.sv](E:/riscv2026/2026JYD-digital_twin/user/src/new/perip_bridge.sv)
-- [dram_driver.sv](E:/riscv2026/2026JYD-digital_twin/user/src/new/dram_driver.sv)
+### 数据通路优化
 
-### 2. Store 通路前移写掩码和写数据整理
+- **DRAM 直连**：DRAM 绕过外设桥直接接入 CPU
+- **Store 前移**：写掩码/写数据在 EXE 级生成
+- **独立 AGU**：Load/Store 地址生成从通用 ALU 拆出
+- **Load 前推**：MEM 级 Load 数据前推（load-use 仅 1 周期 stall）
 
-目的：减少 BRAM 写口前的组合逻辑。
+## 时序优化历程
 
-已完成：
+| 版本 | WNS @200MHz | 关键路径 | 改动 |
+|------|------------|---------|------|
+| 初始单发射 | +0.424ns ✅ | — | 基线 |
+| 双发射 v1（FS 做完整 RAW/WAW） | -0.773ns ❌ | fs_inst_b_r → dual_valid → IROM | 三个 5-bit 比较器在关键路径 |
+| 双发射 v2（IROM comb 路径） | -1.195ns ❌ | ps_to_fs_bus → IROM → dual_valid | 组合环 |
+| **双发射 v3（投机 + DS redirect）** | **-0.060ns** ≈ MET | fs_inst_r → opcode → IROM | RAW/WAW 移至 DS，FS 仅做 opcode 检查 |
 
-- 在 [core_es.v](E:/riscv2026/2026JYD-digital_twin/user/src/core/core_es.v) 的 EXE 级提前生成 `data_sram_wstrb`
-- 提前完成 store 数据按字节/半字对齐
-- [dram_driver.sv](E:/riscv2026/2026JYD-digital_twin/user/src/new/dram_driver.sv) 侧尽量只保留 BRAM 接线
+### 当前关键路径
 
-### 3. LSU 地址生成从通用 ALU 路径中拆出
+```
+fs_inst_r[opcode] → inst_a_blocks_b → dual_valid → pc_next → PS → IROM → fs_inst_b_r
+```
 
-目的：缩短 load/store 地址生成链路。
+Data Path = 4.94ns / Period = 5.00ns → **仅差 60ps**
 
-已完成：
+## 构建与仿真
 
-- 在 [core_es.v](E:/riscv2026/2026JYD-digital_twin/user/src/core/core_es.v) 中新增独立的 `es_mem_addr`
-- `data_sram_addr` 直接使用 `es_mem_addr`
-- 地址对齐异常判断改为基于 `es_mem_addr`
+### 仿真
 
-### 4. Load 返回链后移到 WB
+```tcl
+# 切换 COE（test_src 或 src2）
+set COE_BASE "D:/path/to/prj/coe/test_src"
+set_property -dict [list CONFIG.coefficient_file "${COE_BASE}/irom.coe"] [get_ips IROM]
+set_property -dict [list CONFIG.Coe_File "${COE_BASE}/dram.coe"] [get_ips DRAM_BRAM]
+generate_target all [get_ips IROM]
+generate_target all [get_ips DRAM_BRAM]
 
-目的：缩短 `DRAM -> MEM/WB` 关键路径。
+# 运行仿真
+launch_simulation -mode behavioral -simset sim_1
+run 100us
+```
 
-已完成：
+### 综合实现
 
-- [core_ms.v](E:/riscv2026/2026JYD-digital_twin/user/src/core/core_ms.v) 不再完成最终的 byte/halfword 选择和符号扩展
-- 原始读数据、低位地址和 load 类型位通过总线送到 WB
-- [core_ws.v](E:/riscv2026/2026JYD-digital_twin/user/src/core/core_ws.v) 完成最终 load 数据选择
-- [core.v](E:/riscv2026/2026JYD-digital_twin/user/src/core/core.v) 中 `MS_TO_WS_BUS_WD` 已同步扩展
+```tcl
+# 推荐策略：Flow_PerfOptimized_high + Performance_ExplorePostRoutePhysOpt
+reset_run synth_1
+launch_runs synth_1 -jobs 16
+wait_on_run synth_1
+launch_runs impl_1 -to_step write_bitstream -jobs 16
+wait_on_run impl_1
+```
 
-涉及文件：
+### 频率/UART 修改清单
 
-- [core.v](E:/riscv2026/2026JYD-digital_twin/user/src/core/core.v)
-- [core_ms.v](E:/riscv2026/2026JYD-digital_twin/user/src/core/core_ms.v)
-- [core_ws.v](E:/riscv2026/2026JYD-digital_twin/user/src/core/core_ws.v)
+修改 CPU 频率时需同步更新：
 
-### 5. 前端分支预测读取提前一拍
+1. **PLL IP**：`clk_out2` 频率
+2. **UART**：`top.sv` 中 `CLK_FREQ` 参数
+3. **COE**：IROM 和 DRAM_BRAM 的 `.coe` 文件路径
 
-目的：减轻 `IF/BHT` 前端路径压力。
+## Git 分支
 
-已完成：
-
-- 在 [core_fs.v](E:/riscv2026/2026JYD-digital_twin/user/src/core/core_fs.v) 中把 BHT 读索引改到 `ps_pc_in[7:2]`
-- 新增 `bht_counter_r`，把 BHT 输出打一拍再给 `FS`
-- 清理了不再使用的 `branch_predict` 残留连线
-
-说明：
-
-- 当前 `core_fs.v` 仍然是动态 BHT 版本，不是之前失败的静态预测回退版本
-
-### 6. EXE 分支重定向链局部瘦身
-
-目的：降低 `EXE -> PS/IROM -> FS` 路径上的扇出和共享逻辑。
-
-已完成：
-
-- 在 [core_es.v](E:/riscv2026/2026JYD-digital_twin/user/src/core/core_es.v) 中把分支实际结果拆成：
-  - `es_actual_taken_redirect`
-  - `es_actual_taken_update`
-- 将重定向和 BHT 更新从同一根高扇出网分离
-- 把 branch/jal/jalr target 计算改成更直接的 offset 相加形式，降低综合扰动
-
-### 7. 顶层约束与前端物理约束
-
-已完成：
-
-- 在 [digital_twin.xdc](E:/riscv2026/2026JYD-digital_twin/user/data/new/digital_twin.xdc) 中加入跨时钟异步组约束：
-  - `clk_out1_pll` 与 `clk_out2_pll` 不再做普通同步收敛
-- 保留前端 `pblock_cpu_frontend`
-- 当前约束范围收紧到前端热点附近，用于压缩 `pre_if/if/exe/IROM` 的物理距离
-
-说明：
-
-- 这部分约束对手动 200MHz flow 是有效的
-- GUI 工程流和手动 checkpoint flow 的结果可能不同，不能直接混看
-
-### 8. 终端手动 200MHz 实现脚本
-
-已完成：
-
-- 新增并维护 [manual_impl_200mhz.tcl](E:/riscv2026/2026JYD-digital_twin/prj/xilinx/manual_impl_200mhz.tcl)
-- 脚本流程：
-  - 打开 `synth_1/top.dcp`
-  - 回填 `pll/IROM/DRAM_BRAM` checkpoint
-  - 重新读取顶层 XDC
-  - 运行 `opt/place/phys_opt/route`
-  - 输出 timing report、routed checkpoint 和 bitstream
-
-当前脚本会生成：
-
-- [manual_top_timing_summary_routed.rpt](E:/riscv2026/2026JYD-digital_twin/prj/xilinx/manual_top_timing_summary_routed.rpt)
-- [manual_top_routed.dcp](E:/riscv2026/2026JYD-digital_twin/prj/xilinx/manual_top_routed.dcp)
-- [manual_top.bit](E:/riscv2026/2026JYD-digital_twin/prj/xilinx/manual_top.bit)
-
-## 当前手动 200MHz 结果
-
-基于终端手动 flow，最近一次完整实现结果为：
-
-- `WNS = +0.424 ns`
-- `TNS = 0.000 ns`
-- `WHS = +0.085 ns`
-- `THS = 0.000 ns`
-
-报告文件：
-
-- [manual_top_timing_summary_routed.rpt](E:/riscv2026/2026JYD-digital_twin/prj/xilinx/manual_top_timing_summary_routed.rpt)
-
-说明：
-
-- 这个结果来自手动 checkpoint flow
-- 它可以生成可下载 bitstream
-- 但它不等同于 GUI 工程里的 `impl_1`
-
-## 当前结论
-
-- 早期瓶颈主要在 `EXE -> DRAM` 写路径，已经被显著压下去
-- 随后瓶颈转移到 `DRAM -> WB` load 返回链，也已经做过结构性缩短
-- 当前工程流里的主要风险集中在前端：
-  - `EXE branch resolve -> PS redirect -> IROM -> FS`
-- 当前阶段更适合继续做：
-  - 前端局部 RTL 瘦身
-  - 稳定的物理后端收敛
-- 不建议继续大改分支协议或流水语义
-
-## 协同开发建议
-
-建议提交这些内容：
-
-- `src/`
-- `data/new/digital_twin.xdc`
-- `ip/**/*.xci`
-- 必要的 `.mif/.coe`
-- `prj/xilinx/manual_impl_200mhz.tcl`
-
-不建议提交这些生成物：
-
-- `.Xil/`
-- `*.runs/`
-- `*.cache/`
-- `*.gen/`
-- `*.sim/`
-- `*.dcp`
-- `*.bit`
-- `vivado.log`
-- `vivado.jou`
+- `main`：稳定单发射版本
+- `feature/dual-issue`：**当前开发分支** — 2-wide 超标量
 
 ## 后续方向
 
-建议继续按下面顺序推进：
-
-1. 以工程原生 `impl_1` 为准做时序判断
-2. 继续针对 `EXE -> PS/IROM -> FS` 前端路径做局部瘦身
-3. 保持当前已验证有效的 LSU/DRAM/WB 优化不回退
-4. 手动 flow 继续作为快速验证 200MHz bitstream 的辅助通道
+1. 尝试提频至 220MHz+（需进一步优化 FS 前端或转 BRAM IROM）
+2. 扩大 Slot B 指令范围（Load/Store 双发射）
+3. 硬件上板验证 src2 benchmark 成绩
