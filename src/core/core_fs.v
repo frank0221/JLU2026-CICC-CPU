@@ -244,7 +244,7 @@ end
 assign pc_next = ras_predict                          ? ras_top              :
                  inst_jal_fs                          ? jal_target           :
                  (inst_b_type && bht_predict_taken)   ? (fs_pc + br_offset)  :
-                 fs_dual_valid_comb                   ? (fs_pc + 32'd8)     :
+                 fs_dual_valid_r_latch                ? (fs_pc + 32'd8)     :
                                                         (fs_pc + 32'd4)     ;
 
 assign inst_jalr_ras = ras_predict;
