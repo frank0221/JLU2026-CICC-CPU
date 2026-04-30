@@ -36,10 +36,13 @@ module student_top#(
         output [P_SEG_CNT - 1:0]                    virtual_seg
     );
 
-    // IROM
+    // IROM (dual-fetch: two instances, same program)
     logic [31:0] pc;
+    logic [31:0] pc_b;           // Slot B: PC+4
     logic [11:0] inst_addr;
+    logic [11:0] inst_addr_b;
     logic [31:0] instruction;
+    logic [31:0] instruction_b;
 
     // perip
     logic [31:0] perip_addr, perip_wdata, perip_rdata;
@@ -48,15 +51,18 @@ module student_top#(
     logic [31:0] mmio_rdata;
 
     // 16KB = 2^12 * 32bit
-    assign inst_addr = pc[13:2];
+    assign inst_addr   = pc[13:2];
+    assign inst_addr_b = pc_b[13:2];
 
     myCPU Core_cpu (
               .cpu_rst            (w_clk_rst),
               .cpu_clk            (w_cpu_clk),
 
-              // Interface to IROM
+              // Interface to IROM (dual-fetch)
               .irom_addr          (pc),
               .irom_data          (instruction),
+              .irom_addr_b        (pc_b),
+              .irom_data_b        (instruction_b),
 
               // Interface to DRAM & periphera
               .perip_addr         (perip_addr),
@@ -66,9 +72,16 @@ module student_top#(
               .perip_rdata        (perip_rdata)
           );
 
-    IROM Mem_IROM (
+    // Slot A IROM (reads at PC)
+    IROM Mem_IROM_A (
              .a          (inst_addr),
              .spo        (instruction)
+         );
+
+    // Slot B IROM (reads at PC+4, same program)
+    IROM Mem_IROM_B (
+             .a          (inst_addr_b),
+             .spo        (instruction_b)
          );
 
     perip_bridge bridge_inst (

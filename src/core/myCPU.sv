@@ -4,9 +4,11 @@ module myCPU (
     input  logic         cpu_rst,
     input  logic         cpu_clk,
 
-    // Interface to IROM
-    output logic [31:0] irom_addr,             
-    input logic [31:0] irom_data,   
+    // Interface to IROM (dual-fetch)
+    output logic [31:0] irom_addr,              // Slot A: PC
+    input logic [31:0] irom_data,               // Slot A: instruction
+    output logic [31:0] irom_addr_b,            // Slot B: PC+4
+    input logic [31:0] irom_data_b,             // Slot B: instruction
 
     // Interface to MMIO
     output logic [31:0] perip_addr,
@@ -62,6 +64,7 @@ wire                                 bht_update_taken   ;
 wire [31:0] pc_next;
 wire        inst_b_type;
 wire        inst_jal_fs;
+wire        inst_jalr_ras;
 wire        pre_taken;
 wire [31:0] es_data_sram_addr;
 wire        es_data_sram_wen;
@@ -121,11 +124,13 @@ pre_if_stage pre_if_stage(
     .ws_mret        (ws_mret        ),
     .csr_mepc       (csr_mepc       ),
     .csr_mtvec      (csr_mtvec      ),
-    // inst sram interface
+    // inst sram interface (dual-fetch)
     .inst_sram_addr (irom_addr ),//o,32
+    .inst_sram_addr_b(irom_addr_b),//o,32
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
-    .new_pc(pc_next)
+    .new_pc(pc_next),
+    .inst_jalr_ras(inst_jalr_ras)
     //.flush(flush),
     //.flush_target(flush_target)
 );
@@ -149,11 +154,13 @@ if_stage if_stage(
     // ex
     .ws_ex          (ws_ex          ),
     .ws_mret        (ws_mret        ),
-    // inst sram interface
-    .inst_sram_rdata(irom_data),//i,32
+    // inst sram interface (dual-fetch)
+    .inst_sram_rdata  (irom_data  ),//i,32 Slot A
+    .inst_sram_rdata_b(irom_data_b),//i,32 Slot B
     .pc_next(pc_next),
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
+    .inst_jalr_ras(inst_jalr_ras),
     // BHT update from EXE
     .bht_update_en   (bht_update_en   ),
     .bht_update_idx  (bht_update_idx  ),

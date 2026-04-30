@@ -3,7 +3,7 @@
 module if_stage(
     input                    clk                 ,
     input                    reset               ,
-    // allwoin
+    // allowin
     input                    ds_allowin          ,
     output                   fs_allowin          ,
     //to fs: for branch stall
@@ -17,11 +17,13 @@ module if_stage(
     // ex
     input                    ws_ex               ,
     input                    ws_mret             ,
-    // IROM interface
-    input      [  31: 0]     inst_sram_rdata     ,
+    // IROM interface (dual-fetch)
+    input      [  31: 0]     inst_sram_rdata     ,  // Slot A instruction
+    input      [  31: 0]     inst_sram_rdata_b   ,  // Slot B instruction
     output     [  31: 0]     pc_next             ,
     output                   inst_b_type         ,
     output                   inst_jal_fs         ,
+    output                   inst_jalr_ras       ,
     // BHT update from EXE
     input                    bht_update_en       ,
     input      [   7: 0]     bht_update_idx      ,
@@ -29,9 +31,8 @@ module if_stage(
 );
 
 //-------------------------------------------------------------
-// pipeline
+// pipeline registers
 //-------------------------------------------------------------
-// from ps
 wire    [  31: 0]     ps_epc             ;
 wire    [  31: 0]     ps_excode          ;
 wire                  ps_ex              ;
@@ -48,7 +49,9 @@ assign {
 
 assign ps_pc_in = ps_to_fs_bus[31:0];
 
-//to ds
+//-------------------------------------------------------------
+// to ds — expanded bus with RAS + dual-fetch
+//-------------------------------------------------------------
 wire    [  31: 0]     fs_inst            ;
 wire    [  31: 0]     fs_pc              ;
 wire    [  31: 0]     fs_epc             ;
@@ -58,7 +61,11 @@ wire                  fs_ex              ;
 assign fs_pc            = ps_pc;
 
 assign fs_to_ds_bus = {
-    predict_taken,                                                  //129
+    ras_predict,                                                    //195
+    ras_top,                                                        //194:163
+    predict_taken,                                                  //162
+    fs_dual_valid,                                                  //161
+    fs_inst_b_r,                                                    //160:129
     fs_epc,                                                         //128:97
     fs_excode,                                                      //96:65
     fs_ex   ,                                                       //64:64
@@ -69,14 +76,6 @@ assign fs_to_ds_bus = {
 // fs reg
 reg                   fs_valid           ;
 wire                  fs_ready_go        ;
-
-//-------------------------------------------------------------
-// BRAM fetch: use registered output directly (1 IPC)
-//-------------------------------------------------------------
-// BRAM address is latched on rising edge, data output is a
-// registered output available after Tco. When FS is stalled
-// (ds_allowin=0), PS doesn't advance, BRAM address is unchanged,
-// so output remains valid. No need for inst_arrived!
 
 assign fs_ready_go      = !br_stall;
 assign fs_allowin       = br_stall || !fs_valid || (fs_ready_go && ds_allowin);
@@ -95,31 +94,68 @@ always @(posedge clk) begin
         ps_to_fs_bus_r <= ps_to_fs_bus;
     end
 end
+
 //-------------------------------------------------------------
 // exception
 //-------------------------------------------------------------
 assign fs_epc           = ps_epc;
 assign fs_excode        = ps_excode;
 assign fs_ex            = ps_ex && fs_valid;
+
 //-------------------------------------------------------------
-// inst ram 鈥?distributed IROM: latch on clock edge
+// inst ram — latch both instructions on clock edge
 //-------------------------------------------------------------
-// IROM is combinational read. When PS advances, IROM output changes
-// immediately. Must latch instruction when PS hands off to FS.
-reg     [  31: 0]     fs_inst_r          ;
+reg     [  31: 0]     fs_inst_r          ;  // Slot A
+reg     [  31: 0]     fs_inst_b_r        ;  // Slot B
 
 always @(posedge clk) begin
-    if (reset)
-        fs_inst_r <= 32'b0;
-    else if (!br_stall && ps_to_fs_valid && fs_allowin)
-        fs_inst_r <= inst_sram_rdata;
+    if (reset) begin
+        fs_inst_r   <= 32'b0;
+        fs_inst_b_r <= 32'b0;
+    end else if (!br_stall && ps_to_fs_valid && fs_allowin) begin
+        fs_inst_r   <= inst_sram_rdata;
+        fs_inst_b_r <= inst_sram_rdata_b;
+    end
 end
 
-// 杈撳嚭
 assign fs_inst = fs_inst_r;
 
 assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011);
 assign inst_jal_fs = fs_valid && (fs_inst_r[6:0] == 7'b1101111);
+
+//-------------------------------------------------------------
+// Dual-fetch validity check (FS-level)
+//-------------------------------------------------------------
+// Slot A opcode check: inst_A must NOT be branch/JAL/JALR/system
+wire inst_a_is_branch = (fs_inst_r[6:0] == 7'b1100011);  // B-type
+wire inst_a_is_jal    = (fs_inst_r[6:0] == 7'b1101111);  // JAL
+wire inst_a_is_jalr   = (fs_inst_r[6:0] == 7'b1100111);  // JALR
+wire inst_a_is_system = (fs_inst_r[6:0] == 7'b1110011);  // SYSTEM/CSR
+wire inst_a_is_fence  = (fs_inst_r[6:0] == 7'b0001111);  // FENCE
+wire inst_a_blocks_b  = inst_a_is_branch | inst_a_is_jal | inst_a_is_jalr |
+                         inst_a_is_system | inst_a_is_fence;
+
+// Slot B opcode check: inst_B must be ALU-only
+// R-type (0110011), I-ALU (0010011), LUI (0110111), AUIPC (0010111)
+wire [6:0] opcode_b = fs_inst_b_r[6:0];
+wire inst_b_is_alu = (opcode_b == 7'b0110011) |  // R-type ALU
+                     (opcode_b == 7'b0010011) |  // I-type ALU
+                     (opcode_b == 7'b0110111) |  // LUI
+                     (opcode_b == 7'b0010111);   // AUIPC
+
+// RAW hazard check: inst_A.rd == inst_B.rs1 or inst_B.rs2
+wire [4:0] rd_a  = fs_inst_r[11:7];
+wire [4:0] rs1_b = fs_inst_b_r[19:15];
+wire [4:0] rs2_b = fs_inst_b_r[24:20];
+wire raw_hazard = (rd_a != 5'b0) && ((rd_a == rs1_b) || (rd_a == rs2_b));
+
+// WAW check: inst_A.rd == inst_B.rd (both write same register)
+wire [4:0] rd_b = fs_inst_b_r[11:7];
+wire waw_hazard = (rd_a != 5'b0) && (rd_a == rd_b);
+
+// Final dual-issue decision at FS level
+wire fs_dual_valid = fs_valid && !inst_a_blocks_b && inst_b_is_alu &&
+                     !raw_hazard && !waw_hazard;
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
@@ -146,21 +182,60 @@ always @(posedge clk) begin
         bht_counter_r <= bht_counter;
 end
 
-// BHT prediction: MSB=1 => predict taken
 assign bht_predict_taken = bht_counter_r[1];
-
-// predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
-// fw_or_bw polarity: 1 = predict NOT taken, 0 = predict TAKEN
 assign predict_taken = ~bht_predict_taken;
 
-// Compute branch target directly to avoid carrying an unused predictor block
-// on the IF critical path.
+//-------------------------------------------------------------
+// Branch/JAL target computation
+//-------------------------------------------------------------
 wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
 wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
 wire [19:0] jal_imm = {fs_inst_r[31], fs_inst_r[19:12], fs_inst_r[20], fs_inst_r[30:21]};
 wire [31:0] jal_offset = {{11{jal_imm[19]}}, jal_imm, 1'b0};
-assign pc_next = inst_jal_fs                     ? (fs_pc + jal_offset) :
-                 (inst_b_type && bht_predict_taken) ? (fs_pc + br_offset) :
-                                                      (fs_pc + 32'd4);
+wire [31:0] jal_target = fs_pc + jal_offset;
+
+//-------------------------------------------------------------
+// 4-entry Return Address Stack (RAS)
+//-------------------------------------------------------------
+reg [31:0] ras_stack [0:3];
+reg [1:0]  ras_ptr;
+wire [31:0] ras_top = ras_stack[ras_ptr - 2'd1];
+
+wire [4:0] fs_rd  = fs_inst_r[11:7];
+wire [4:0] fs_rs1 = fs_inst_r[19:15];
+wire       rd_is_link  = (fs_rd == 5'd1) || (fs_rd == 5'd5);
+wire       rs1_is_link = (fs_rs1 == 5'd1) || (fs_rs1 == 5'd5);
+
+wire       inst_jalr_raw = (fs_inst_r[6:0] == 7'b1100111);
+
+wire ras_push = fs_valid && (inst_jal_fs || inst_jalr_raw) && rd_is_link;
+wire ras_pop  = fs_valid && inst_jalr_raw && rs1_is_link && !rd_is_link;
+wire ras_predict = ras_pop && (ras_ptr != 2'd0);
+
+always @(posedge clk) begin
+    if (reset) begin
+        ras_ptr <= 2'd0;
+    end else if (fs_to_ds_valid && ds_allowin) begin
+        if (ras_push && !ras_pop) begin
+            ras_stack[ras_ptr] <= fs_pc + 32'd4;
+            ras_ptr <= ras_ptr + 2'd1;
+        end else if (ras_pop && !ras_push) begin
+            ras_ptr <= ras_ptr - 2'd1;
+        end else if (ras_push && ras_pop) begin
+            ras_stack[ras_ptr - 2'd1] <= fs_pc + 32'd4;
+        end
+    end
+end
+
+//-------------------------------------------------------------
+// PC next: RAS > JAL > BHT branch > dual(+8) > single(+4)
+//-------------------------------------------------------------
+assign pc_next = ras_predict                          ? ras_top              :
+                 inst_jal_fs                          ? jal_target           :
+                 (inst_b_type && bht_predict_taken)   ? (fs_pc + br_offset)  :
+                 fs_dual_valid                        ? (fs_pc + 32'd8)     :
+                                                        (fs_pc + 32'd4)     ;
+
+assign inst_jalr_ras = ras_predict;
 
 endmodule

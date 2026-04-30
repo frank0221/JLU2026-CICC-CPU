@@ -20,6 +20,7 @@ module pre_if_stage(                                                // instructi
     // output     [   3: 0]     inst_sram_wen       ,
     // output     [  31: 0]     inst_sram_wdata     
     output     [  31: 0]     inst_sram_addr      ,
+    output     [  31: 0]     inst_sram_addr_b    ,
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
     input      [  31: 0]     new_pc              
@@ -110,11 +111,12 @@ assign ps_excode        = ps_ex ? `EX_IAM : `EX_NOP;
 assign ps_epc           = ps_pc;
 
 //-------------------------------------------------------------
-// inst ram
+// inst ram (dual-fetch)
 //-------------------------------------------------------------
 assign inst_sram_en     = 1'b1;
 assign inst_sram_wen    = 4'b0000;
-assign inst_sram_addr   = ps_pc;
+assign inst_sram_addr   = ps_pc;          // Slot A: current PC
+assign inst_sram_addr_b = ps_pc + 32'd4;  // Slot B: next PC
 assign inst_sram_wdata  = 32'b0;
 
 endmodule
