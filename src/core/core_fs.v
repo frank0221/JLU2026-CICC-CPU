@@ -124,49 +124,38 @@ assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011);
 assign inst_jal_fs = fs_valid && (fs_inst_r[6:0] == 7'b1101111);
 
 //-------------------------------------------------------------
-// Dual-fetch validity check (FS-level, combinational on IROM output)
-// Uses raw IROM data (before latch) to avoid critical path through registers
+// Dual-fetch validity check (FS-level, on latched instructions)
+// PC always advances +4; dual_valid only controls DS's Slot B issue
 //-------------------------------------------------------------
-// Slot A opcode check on RAW IROM output (not latched)
-wire [6:0] opcode_a_raw = inst_sram_rdata[6:0];
-wire inst_a_is_branch = (opcode_a_raw == 7'b1100011);
-wire inst_a_is_jal    = (opcode_a_raw == 7'b1101111);
-wire inst_a_is_jalr   = (opcode_a_raw == 7'b1100111);
-wire inst_a_is_system = (opcode_a_raw == 7'b1110011);
-wire inst_a_is_fence  = (opcode_a_raw == 7'b0001111);
+// Slot A opcode check (on latched fs_inst_r)
+wire inst_a_is_branch = (fs_inst_r[6:0] == 7'b1100011);
+wire inst_a_is_jal    = (fs_inst_r[6:0] == 7'b1101111);
+wire inst_a_is_jalr   = (fs_inst_r[6:0] == 7'b1100111);
+wire inst_a_is_system = (fs_inst_r[6:0] == 7'b1110011);
+wire inst_a_is_fence  = (fs_inst_r[6:0] == 7'b0001111);
 wire inst_a_blocks_b  = inst_a_is_branch | inst_a_is_jal | inst_a_is_jalr |
                          inst_a_is_system | inst_a_is_fence;
 
-// Slot B opcode check on RAW IROM output
-wire [6:0] opcode_b = inst_sram_rdata_b[6:0];
+// Slot B opcode check (on latched fs_inst_b_r)
+wire [6:0] opcode_b = fs_inst_b_r[6:0];
 wire inst_b_is_alu = (opcode_b == 7'b0110011) |
                      (opcode_b == 7'b0010011) |
                      (opcode_b == 7'b0110111) |
                      (opcode_b == 7'b0010111);
 
-// RAW hazard check on RAW IROM output
-wire [4:0] rd_a  = inst_sram_rdata[11:7];
-wire [4:0] rs1_b = inst_sram_rdata_b[19:15];
-wire [4:0] rs2_b = inst_sram_rdata_b[24:20];
+// RAW hazard check
+wire [4:0] rd_a  = fs_inst_r[11:7];
+wire [4:0] rs1_b = fs_inst_b_r[19:15];
+wire [4:0] rs2_b = fs_inst_b_r[24:20];
 wire raw_hazard = (rd_a != 5'b0) && ((rd_a == rs1_b) || (rd_a == rs2_b));
 
-// WAW check on RAW IROM output
-wire [4:0] rd_b = inst_sram_rdata_b[11:7];
+// WAW check
+wire [4:0] rd_b = fs_inst_b_r[11:7];
 wire waw_hazard = (rd_a != 5'b0) && (rd_a == rd_b);
 
-// Combinational dual-issue decision (before FS latch)
-wire fs_dual_valid_comb = !inst_a_blocks_b && inst_b_is_alu &&
-                          !raw_hazard && !waw_hazard;
-
-// Registered version for DS bus
-wire fs_dual_valid = fs_valid && fs_dual_valid_r_latch;
-reg  fs_dual_valid_r_latch;
-always @(posedge clk) begin
-    if (reset)
-        fs_dual_valid_r_latch <= 1'b0;
-    else if (!br_stall && ps_to_fs_valid && fs_allowin)
-        fs_dual_valid_r_latch <= fs_dual_valid_comb;
-end
+// Final dual-issue decision (for DS bus, not for PC)
+wire fs_dual_valid = fs_valid && !inst_a_blocks_b && inst_b_is_alu &&
+                     !raw_hazard && !waw_hazard;
 
 //-------------------------------------------------------------
 // 2-bit BHT dynamic branch prediction
@@ -244,7 +233,6 @@ end
 assign pc_next = ras_predict                          ? ras_top              :
                  inst_jal_fs                          ? jal_target           :
                  (inst_b_type && bht_predict_taken)   ? (fs_pc + br_offset)  :
-                 fs_dual_valid_r_latch                ? (fs_pc + 32'd8)     :
                                                         (fs_pc + 32'd4)     ;
 
 assign inst_jalr_ras = ras_predict;
