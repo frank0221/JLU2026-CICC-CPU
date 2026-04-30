@@ -462,13 +462,14 @@ wire    [  31: 0]     es_rf_data         ;
 wire    [   3: 0]     es_fwd_valid_b     ;
 wire    [   4: 0]     es_rf_dest_b       ;
 wire    [  31: 0]     es_rf_data_b       ;
+wire                  es_blk_valid_b_unused;
 
 assign {
     // Slot B (42 bits, 83:42)
     es_fwd_valid_b, // 83:80
     es_rf_dest_b,   // 79:75
     es_rf_data_b,   // 74:43
-    /* unused */     // 42
+    es_blk_valid_b_unused, // 42
     // Slot A (42 bits, 41:0)
     es_fwd_valid,   // 41:38
     es_rf_dest,     // 37:33
@@ -491,13 +492,15 @@ wire    [31: 0]     as_rf_data_b       ;
 wire    [ 3: 0]     ms_fwd_valid_b     ;
 wire    [ 4: 0]     ms_rf_dest_b       ;
 wire    [31: 0]     ms_rf_data_b       ;
+wire                as_blk_valid_b_unused;
+wire                ms_blk_valid_b_unused;
 
 assign {
     // AGU Slot B (42 bits, 167:126)
     as_fwd_valid_b, // 167:164
     as_rf_dest_b,   // 163:159
     as_rf_data_b,   // 158:127
-    /* unused */     // 126
+    as_blk_valid_b_unused, // 126
     // AGU Slot A (42 bits, 125:84)
     as_fwd_valid,   // 125:122
     as_rf_dest,     // 121:117
@@ -507,7 +510,7 @@ assign {
     ms_fwd_valid_b, // 83:80
     ms_rf_dest_b,   // 79:75
     ms_rf_data_b,   // 74:43
-    /* unused */     // 42
+    ms_blk_valid_b_unused, // 42
     // MEM Slot A (42 bits, 41:0)
     ms_fwd_valid,   // 41:38
     ms_rf_dest,     // 37:33

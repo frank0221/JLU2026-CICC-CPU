@@ -23,6 +23,7 @@ module pre_if_stage(                                                // instructi
     output     [  31: 0]     inst_sram_addr_b    ,
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
+    input                    inst_jalr_ras       ,
     input      [  31: 0]     new_pc              
     //input                    flush               ,
     //input      [ 31: 0]      flush_target      
@@ -90,7 +91,7 @@ end
 
 // Branch prediction restored — FS predicts backward branches as taken
 wire new_pc_judge;
-assign new_pc_judge = inst_b_type | inst_jal_fs;
+assign new_pc_judge = inst_b_type | inst_jal_fs | inst_jalr_ras;
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           redirect_valid            ? redirect_target :
