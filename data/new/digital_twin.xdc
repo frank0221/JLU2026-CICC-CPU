@@ -176,10 +176,3 @@ add_cells_to_pblock [get_pblocks pblock_cpu_frontend] [get_cells -quiet [list \
     student_top_inst/Mem_IROM_B \
 ]]
 resize_pblock [get_pblocks pblock_cpu_frontend] -add {SLICE_X40Y150:SLICE_X66Y182}
-
-# ==============================================================================
-# Over-constraint: tighten setup margin on CPU clock paths
-# PLL actual period = 5.000ns (200MHz), we over-constrain by 0.3ns
-# This forces Vivado's placer/router to find better solutions
-# ==============================================================================
-set_clock_uncertainty -setup 0.300 [get_clocks -filter {NAME =~ *clk_out2_pll*}]
