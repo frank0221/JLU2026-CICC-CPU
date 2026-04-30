@@ -205,7 +205,7 @@ assign ds_ready_go      = !(es_blk_valid && (es_hazard_rs1 || es_hazard_rs2 || e
 assign ds_allowin       = !ds_valid || ds_ready_go && es_allowin;
 assign ds_to_es_valid   = ds_valid && ds_ready_go && !ws_mret && !ws_ex && !es_br_taken;
 always @(posedge clk) begin
-    if (reset || es_br_taken) begin
+    if (reset || es_br_taken || ds_dual_redirect) begin
         ds_valid <= 1'b0;
     end else if (ds_allowin) begin
         ds_valid <= fs_to_ds_valid;
