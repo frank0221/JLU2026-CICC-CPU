@@ -24,6 +24,7 @@ module if_stage(
     output                   inst_b_type         ,
     output                   inst_jal_fs         ,
     output                   inst_jalr_ras       ,
+    output                   dual_consumed       ,
     // BHT update from EXE
     input                    bht_update_en       ,
     input      [   7: 0]     bht_update_idx      ,
@@ -236,5 +237,8 @@ assign pc_next = ras_predict                          ? ras_top              :
                                                         (fs_pc + 32'd4)     ;
 
 assign inst_jalr_ras = ras_predict;
+// When FS sends a dual-valid pair to DS and DS accepts it,
+// PS must skip +8 next cycle to avoid re-fetching Slot B.
+assign dual_consumed = fs_dual_valid && fs_to_ds_valid && ds_allowin;
 
 endmodule

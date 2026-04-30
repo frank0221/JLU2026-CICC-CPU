@@ -65,6 +65,7 @@ wire [31:0] pc_next;
 wire        inst_b_type;
 wire        inst_jal_fs;
 wire        inst_jalr_ras;
+wire        dual_consumed;
 wire        pre_taken;
 wire [31:0] es_data_sram_addr;
 wire        es_data_sram_wen;
@@ -130,7 +131,8 @@ pre_if_stage pre_if_stage(
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
     .new_pc(pc_next),
-    .inst_jalr_ras(inst_jalr_ras)
+    .inst_jalr_ras(inst_jalr_ras),
+    .dual_consumed(dual_consumed)
     //.flush(flush),
     //.flush_target(flush_target)
 );
@@ -161,6 +163,7 @@ if_stage if_stage(
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
     .inst_jalr_ras(inst_jalr_ras),
+    .dual_consumed(dual_consumed),
     // BHT update from EXE
     .bht_update_en   (bht_update_en   ),
     .bht_update_idx  (bht_update_idx  ),
