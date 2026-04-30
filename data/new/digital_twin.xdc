@@ -162,17 +162,4 @@ set_clock_groups -asynchronous \
     -group [get_clocks -quiet -filter {NAME =~ *clk_out1_pll*}] \
     -group [get_clocks -quiet -filter {NAME =~ *clk_out2_pll*}]
 
-# ==============================================================================
-# Timing-oriented floorplanning
-# Keep the front-end critical chain compact without over-constraining placement.
-# This version was more stable than the later split pblocks.
-# ==============================================================================
-create_pblock pblock_cpu_frontend
-add_cells_to_pblock [get_pblocks pblock_cpu_frontend] [get_cells -quiet [list \
-    student_top_inst/Core_cpu/pre_if_stage \
-    student_top_inst/Core_cpu/if_stage \
-    student_top_inst/Core_cpu/exe_stage \
-    student_top_inst/Mem_IROM_A \
-    student_top_inst/Mem_IROM_B \
-]]
-resize_pblock [get_pblocks pblock_cpu_frontend] -add {SLICE_X40Y150:SLICE_X66Y182}
+
