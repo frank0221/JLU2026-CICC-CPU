@@ -95,7 +95,30 @@ wire                  es_inst_bgeu       ;
 wire    [  19: 0]     es_imm_j           ;
 wire                  es_fw_or_bw        ;
 
+// Slot B fields
+wire                  es_slot_b_valid    ;
+wire    [   9: 0]     es_alu_op_b        ;
+wire    [  31: 0]     es_slot_b_src1     ;
+wire    [  31: 0]     es_slot_b_src2     ;
+wire    [   4: 0]     es_dest_b          ;
+wire                  es_gpr_we_b        ;
+
+// RAS fields
+wire                  es_ras_predicted   ;
+wire    [  31: 0]     es_ras_target      ;
+
 assign {
+    // Slot B (81 bits, 485:405)
+    es_slot_b_valid ,                                               //485
+    es_alu_op_b     ,                                               //484:475
+    es_slot_b_src1  ,                                               //474:443
+    es_slot_b_src2  ,                                               //442:411
+    es_dest_b       ,                                               //410:406
+    es_gpr_we_b     ,                                               //405
+    // RAS (33 bits, 404:372)
+    es_ras_predicted,                                               //404
+    es_ras_target   ,                                               //403:372
+    // Original (372 bits, 371:0)
     es_fw_or_bw     ,                                               //371:371
     es_imm_j        ,                                               //370:351
     es_inst_jal     ,                                               //350:350
@@ -152,7 +175,23 @@ wire    [  31: 0]     es_excode          ;
 // wire [31:0] es_dram_rdata;
 // assign es_dram_rdata = {32{es_res_from_mem} & data_sram_rdata};
 
+// Slot B ALU
+wire [31:0] es_alu_result_b;
+alu u_alu_b(
+    .alu_op                (es_alu_op_b               ),
+    .alu_src1              (es_slot_b_src1            ),
+    .alu_src2              (es_slot_b_src2            ),
+    .alu_result            (es_alu_result_b           ),
+    .overflow              (                          )
+    );
+
 assign es_to_ms_bus = {
+    // Slot B result (39 bits, 259:221)
+    es_slot_b_valid ,                                               //259
+    es_gpr_we_b     ,                                               //258
+    es_dest_b       ,                                               //257:253
+    es_alu_result_b ,                                               //252:221
+    // Original (221 bits, 220:0)
     es_einst        ,                                               //220:189
     inst_ebreak     ,                                               //188:188
     inst_ecall      ,                                               //187:187
@@ -231,7 +270,18 @@ assign es_rf_dest       = es_dest;
 assign es_rf_data       = es_exe_result;
 assign es_blk_valid     = es_valid && es_res_from_mem; // 1:é»å¡ 0:ä¸é»å¡?
 
+// Slot B forward (no blocking since ALU-only)
+wire [3:0]  es_fwd_valid_b = {4{ es_valid && es_slot_b_valid && es_gpr_we_b }};
+wire [4:0]  es_rf_dest_b   = es_dest_b;
+wire [31:0] es_rf_data_b   = es_alu_result_b;
+
 assign es_fwd_blk_bus = {
+    // Slot B forward (42 bits, 83:42)
+    es_fwd_valid_b, // 83:80
+    es_rf_dest_b,   // 79:75
+    es_rf_data_b,   // 74:43
+    1'b0,           // 42:42 (no blocking for Slot B)
+    // Slot A forward (42 bits, 41:0)
     es_fwd_valid,   // 41:38
     es_rf_dest,     // 37:33
     es_rf_data,     // 32:1
