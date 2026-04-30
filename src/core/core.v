@@ -6,15 +6,15 @@
     `define WS_TO_CSR_BUS_WD    145  
 
     `define PS_TO_FS_BUS_WD     97
-    `define FS_TO_DS_BUS_WD     196  // +33 RAS + 33 dual-fetch (inst_B_valid + inst_B)
-    `define DS_TO_ES_BUS_WD     518  // +33 RAS + 113 Slot B (valid+alu_op+rs1+rs2+dest+we+pc)
-    `define ES_TO_MS_BUS_WD     259  // +38 Slot B (valid+we+dest+result)
-    `define MS_TO_WS_BUS_WD     295  // +38 Slot B passthrough
-    `define WS_TO_RF_BUS_WD     82   // +41 Slot B writeback (we+addr+data)
-    `define ES_FWD_BLK_BUS_WD   42
-    `define AS_FWD_BLK_BUS_WD   42
-    `define MS_FWD_BLK_BUS_WD   42      //modify: +1 for ms_blk_valid
-    `define LATE_FWD_BLK_BUS_WD 84
+    `define FS_TO_DS_BUS_WD     196  // 130 + 33 RAS + 33 dual (valid+inst_B)
+    `define DS_TO_ES_BUS_WD     486  // 372 + 33 RAS + 81 Slot B (valid+alu_op+src1+src2+dest+we)
+    `define ES_TO_MS_BUS_WD     260  // 221 + 39 Slot B (valid+we+dest+result)
+    `define MS_TO_WS_BUS_WD     296  // 257 + 39 Slot B passthrough
+    `define WS_TO_RF_BUS_WD     82   // 41 + 41 Slot B writeback
+    `define ES_FWD_BLK_BUS_WD   84   // 42 + 42 Slot B forward
+    `define AS_FWD_BLK_BUS_WD   84
+    `define MS_FWD_BLK_BUS_WD   84
+    `define LATE_FWD_BLK_BUS_WD 168  // 84 + 84
 
     `define EX_IAM              32'h00 // Instruction address misaligned
     `define EX_IAF              32'h01 // Instruction access fault

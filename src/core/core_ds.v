@@ -77,10 +77,17 @@ wire    [  31: 0]     rs2_value          ;
      
 reg     [`FS_TO_DS_BUS_WD -1:0]     fs_to_ds_bus_r     ;
 
+wire                 ras_predicted  ;
+wire    [  31: 0]    ras_target     ;
 wire                 fw_or_bw       ;
-wire                 predict_taken  ;
+wire                 fs_dual_valid_r;
+wire    [  31: 0]    ds_inst_b      ;
 assign {
-    fw_or_bw,
+    ras_predicted,                                                  //195
+    ras_target,                                                     //194:163
+    fw_or_bw,                                                       //162
+    fs_dual_valid_r,                                                //161
+    ds_inst_b,                                                      //160:129
     fs_epc,                                                         //128:97
     fs_excode,                                                      //96:65
     fs_ex   ,                                                       //64:64
@@ -88,8 +95,19 @@ assign {
     ds_pc
 }               = fs_to_ds_bus_r;
 
-// to es — expanded for branch-in-EXE + prediction
+// to es — expanded for dual-issue + RAS
 assign ds_to_es_bus                 = {
+    // Slot B (81 bits, 485:405)
+    slot_b_valid_ds,                                                //485
+    alu_op_b,                                                       //484:475
+    slot_b_src1,                                                    //474:443
+    slot_b_src2,                                                    //442:411
+    dest_b,                                                         //410:406
+    slot_b_gpr_we,                                                  //405
+    // RAS (33 bits, 404:372)
+    ras_predicted,                                                  //404
+    ras_target,                                                     //403:372
+    // Original (372 bits, 371:0)
     fw_or_bw     ,                                                  //371:371 (branch prediction)
     imm_j        ,                                                  //370:351 (20 bits)
     inst_jal     ,                                                  //350:350
@@ -156,6 +174,7 @@ wire    [   4: 0]     rs2                ;
 wire    [   4: 0]     es_rf_dest         ;
 wire    [   4: 0]     as_rf_dest         ;
 
+// Slot A hazard detection (existing)
 assign es_hazard_rs1    = use_rs1 && (rs1 != 5'b0) && (rs1 == es_rf_dest);
 assign es_hazard_rs2    = use_rs2 && (rs2 != 5'b0) && (rs2 == es_rf_dest);
 assign as_hazard_rs1    = use_rs1 && (rs1 != 5'b0) && (rs1 == as_rf_dest);
@@ -163,9 +182,23 @@ assign as_hazard_rs2    = use_rs2 && (rs2 != 5'b0) && (rs2 == as_rf_dest);
 assign ms_hazard_rs1    = use_rs1 && (rs1 != 5'b0) && (rs1 == ms_rf_dest);
 assign ms_hazard_rs2    = use_rs2 && (rs2 != 5'b0) && (rs2 == ms_rf_dest);
 
-assign ds_ready_go      = !(es_blk_valid && (es_hazard_rs1 || es_hazard_rs2))
-                         && !(as_blk_valid && (as_hazard_rs1 || as_hazard_rs2))
-                         && !(ms_blk_valid && (ms_hazard_rs1 || ms_hazard_rs2));
+// Slot B hazard detection (load-use stall only, forwarding handles the rest)
+wire [4:0] rs1_b_idx = ds_inst_b[19:15];
+wire [4:0] rs2_b_idx = ds_inst_b[24:20];
+wire [4:0] dest_b    = ds_inst_b[11:7];
+wire       use_rs1_b = fs_dual_valid_r && (ds_inst_b[6:0] == 7'b0110011 || ds_inst_b[6:0] == 7'b0010011);
+wire       use_rs2_b = fs_dual_valid_r && (ds_inst_b[6:0] == 7'b0110011);  // R-type only
+wire es_hazard_b_rs1 = use_rs1_b && (rs1_b_idx != 5'b0) && (rs1_b_idx == es_rf_dest);
+wire es_hazard_b_rs2 = use_rs2_b && (rs2_b_idx != 5'b0) && (rs2_b_idx == es_rf_dest);
+wire as_hazard_b_rs1 = use_rs1_b && (rs1_b_idx != 5'b0) && (rs1_b_idx == as_rf_dest);
+wire as_hazard_b_rs2 = use_rs2_b && (rs2_b_idx != 5'b0) && (rs2_b_idx == as_rf_dest);
+wire ms_hazard_b_rs1 = use_rs1_b && (rs1_b_idx != 5'b0) && (rs1_b_idx == ms_rf_dest);
+wire ms_hazard_b_rs2 = use_rs2_b && (rs2_b_idx != 5'b0) && (rs2_b_idx == ms_rf_dest);
+
+// Stall if Slot A OR Slot B has load-use hazard
+assign ds_ready_go      = !(es_blk_valid && (es_hazard_rs1 || es_hazard_rs2 || es_hazard_b_rs1 || es_hazard_b_rs2))
+                         && !(as_blk_valid && (as_hazard_rs1 || as_hazard_rs2 || as_hazard_b_rs1 || as_hazard_b_rs2))
+                         && !(ms_blk_valid && (ms_hazard_rs1 || ms_hazard_rs2 || ms_hazard_b_rs1 || ms_hazard_b_rs2));
 assign ds_allowin       = !ds_valid || ds_ready_go && es_allowin;
 assign ds_to_es_valid   = ds_valid && ds_ready_go && !ws_mret && !ws_ex && !es_br_taken;
 always @(posedge clk) begin
@@ -450,16 +483,23 @@ assign {
     ms_blk_valid    // 0:0
 } = late_fwd_blk_bus;
 
-// from ws : for write back
+// from ws : for write back (dual-port)
 wire    [   3: 0]     rf_we              ;
 wire    [   4: 0]     rf_waddr           ;
 wire    [  31: 0]     rf_wdata           ;
+wire    [   3: 0]     rf_we_b            ;
+wire    [   4: 0]     rf_waddr_b         ;
+wire    [  31: 0]     rf_wdata_b         ;
 assign {
+    rf_we_b  ,                                                      //81:78
+    rf_waddr_b,                                                     //77:73
+    rf_wdata_b,                                                     //72:41
     rf_we   ,                                                       //40:37
     rf_waddr,                                                       //36:32
     rf_wdata                                                        //31:0
 }               = ws_to_rf_bus;
 
+// Slot A forwarding (existing logic)
 assign rs1_value        = 
     ((es_fwd_valid == 4'b1111) && (es_rf_dest == rs1) && (rs1 != 5'b0)) ? es_rf_data :
     ((as_fwd_valid == 4'b1111) && (as_rf_dest == rs1) && (rs1 != 5'b0)) ? as_rf_data :
@@ -474,32 +514,46 @@ assign rs2_value        =
 
 //-------------------------------------------------------------
 // branch and jump — MOVED TO EXE STAGE
-// DS no longer computes branch comparison.
-// Branch type signals and imm_j are passed to EXE via ds_to_es_bus.
 //-------------------------------------------------------------
 //-------------------------------------------------------------
-// regfile
+// regfile (4R2W for dual-issue)
 //-------------------------------------------------------------
+
+wire    [   4: 0]     rf_raddr3          ;
+wire    [   4: 0]     rf_raddr4          ;
+wire    [  31: 0]     rf_rdata3          ;
+wire    [  31: 0]     rf_rdata4          ;
 
 assign rf_raddr1        = use_rs1 ? rs1 : 5'b0;
 assign rf_raddr2        = use_rs2 ? rs2 : 5'b0;
+assign rf_raddr3        = use_rs1_b ? rs1_b_idx : 5'b0;
+assign rf_raddr4        = use_rs2_b ? rs2_b_idx : 5'b0;
 
 regfile u_regfile(
     .clk                   (clk                       ),
+    // Slot A read
     .raddr1                (rf_raddr1                 ),
     .rdata1                (rf_rdata1                 ),
     .raddr2                (rf_raddr2                 ),
     .rdata2                (rf_rdata2                 ),
-    .we                    (rf_we                     ),
-    .waddr                 (rf_waddr                  ),
-    .wdata                 (rf_wdata                  ) 
+    // Slot B read
+    .raddr3                (rf_raddr3                 ),
+    .rdata3                (rf_rdata3                 ),
+    .raddr4                (rf_raddr4                 ),
+    .rdata4                (rf_rdata4                 ),
+    // Slot A write
+    .we_a                  (rf_we                     ),
+    .waddr_a               (rf_waddr                  ),
+    .wdata_a               (rf_wdata                  ),
+    // Slot B write
+    .we_b                  (rf_we_b                   ),
+    .waddr_b               (rf_waddr_b                ),
+    .wdata_b               (rf_wdata_b                )
                     );
 
 //-------------------------------------------------------------
 // csr
 //-------------------------------------------------------------
-// wire    [  31: 0]     csr_wdata          ;
-
 assign csr_wdata        = inst_csrrw  ? rs1_value                  :
                           inst_csrrs  ? (csr_rdata | rs1_value)    :
                           inst_csrrc  ? (csr_rdata & ~rs1_value)   :
@@ -511,30 +565,92 @@ assign csr_wdata        = inst_csrrw  ? rs1_value                  :
 // exception
 //-------------------------------------------------------------
 wire                  ileg_inst          ;
-// assign ileg_inst = ~(inst_add | inst_addi | inst_sub | inst_slt | inst_sltu |
-//                      inst_sltiu | inst_slti | inst_and | inst_andi | inst_or |
-//                      inst_ori | inst_xor | inst_xori | inst_sll | inst_slli |
-//                      inst_srl | inst_srli | inst_sra | inst_srai | inst_auipc | 
-//                      inst_lui | inst_jal | inst_jalr | inst_beq | inst_bne | 
-//                      inst_blt | inst_bltu | inst_bge | inst_bgeu | inst_lw |
-//                      inst_lh | inst_lhu | inst_lb | inst_lbu | inst_sw | inst_sh |
-//                      inst_sb | inst_csrrw | inst_csrrwi | inst_csrrs | inst_csrrsi |
-//                      inst_csrrc | inst_csrrci | inst_fence | inst_fence_i | 
-//                      inst_ecall | inst_ebreak | inst_mret | inst_wfi);
 assign ileg_inst        = 1'b0;
-
-// wire                  ds_ex              ;
-// wire    [  31: 0]     ds_excode          ;
-// wire    [  31: 0]     ds_epc             ;
 
 assign ds_ex            = (ileg_inst | inst_ecall | inst_ebreak | inst_wfi |
                            inst_mret | fs_ex) && ds_valid;
 assign ds_excode        = ileg_inst  ? `EX_IILL :
                           inst_ecall ? `EX_EMM :
                           inst_ebreak? `EX_BP :
-                          fs_excode; // TODO : wfi
-//tip : actually ds_epc always same as ds_pc
+                          fs_excode;
 assign ds_epc           = (inst_ecall | inst_ebreak) ? ds_pc : fs_epc;
 assign ds_einst         = ds_inst;
 
+//-------------------------------------------------------------
+// Slot B: decode + forwarding + ALU source computation
+//-------------------------------------------------------------
+wire [6:0] opcode_b = ds_inst_b[6:0];
+wire [2:0] funct3_b = ds_inst_b[14:12];
+wire [6:0] funct7_b = ds_inst_b[31:25];
+wire [4:0] shamt_b  = ds_inst_b[24:20];
+wire [11:0] imm_i_b = ds_inst_b[31:20];
+wire [19:0] imm_u_b = ds_inst_b[31:12];
+
+wire inst_b_r_type = (opcode_b == 7'b0110011);
+wire inst_b_i_alu  = (opcode_b == 7'b0010011);
+wire inst_b_lui    = (opcode_b == 7'b0110111);
+wire inst_b_auipc  = (opcode_b == 7'b0010111);
+
+// Slot B ALU operation decode
+wire inst_b_add  = inst_b_r_type && (funct3_b == 3'h0) && (funct7_b == 7'h00);
+wire inst_b_sub  = inst_b_r_type && (funct3_b == 3'h0) && (funct7_b == 7'h20);
+wire inst_b_slt  = inst_b_r_type && (funct3_b == 3'h2) && (funct7_b == 7'h00);
+wire inst_b_sltu = inst_b_r_type && (funct3_b == 3'h3) && (funct7_b == 7'h00);
+wire inst_b_and_ = inst_b_r_type && (funct3_b == 3'h7) && (funct7_b == 7'h00);
+wire inst_b_or_  = inst_b_r_type && (funct3_b == 3'h6) && (funct7_b == 7'h00);
+wire inst_b_xor_ = inst_b_r_type && (funct3_b == 3'h4) && (funct7_b == 7'h00);
+wire inst_b_sll  = inst_b_r_type && (funct3_b == 3'h1) && (funct7_b == 7'h00);
+wire inst_b_srl  = inst_b_r_type && (funct3_b == 3'h5) && (funct7_b == 7'h00);
+wire inst_b_sra  = inst_b_r_type && (funct3_b == 3'h5) && (funct7_b == 7'h20);
+wire inst_b_addi  = inst_b_i_alu && (funct3_b == 3'h0);
+wire inst_b_slti  = inst_b_i_alu && (funct3_b == 3'h2);
+wire inst_b_sltiu = inst_b_i_alu && (funct3_b == 3'h3);
+wire inst_b_xori  = inst_b_i_alu && (funct3_b == 3'h4);
+wire inst_b_ori   = inst_b_i_alu && (funct3_b == 3'h6);
+wire inst_b_andi  = inst_b_i_alu && (funct3_b == 3'h7);
+wire inst_b_slli  = inst_b_i_alu && (funct3_b == 3'h1) && (funct7_b == 7'h00);
+wire inst_b_srli  = inst_b_i_alu && (funct3_b == 3'h5) && (funct7_b == 7'h00);
+wire inst_b_srai  = inst_b_i_alu && (funct3_b == 3'h5) && (funct7_b == 7'h20);
+
+wire [9:0] alu_op_b;
+assign alu_op_b[0] = inst_b_add | inst_b_addi | inst_b_lui | inst_b_auipc;
+assign alu_op_b[1] = inst_b_sub;
+assign alu_op_b[2] = inst_b_slt | inst_b_slti;
+assign alu_op_b[3] = inst_b_sltiu | inst_b_sltu;
+assign alu_op_b[4] = inst_b_and_ | inst_b_andi;
+assign alu_op_b[5] = inst_b_or_ | inst_b_ori;
+assign alu_op_b[6] = inst_b_xor_ | inst_b_xori;
+assign alu_op_b[7] = inst_b_sll | inst_b_slli;
+assign alu_op_b[8] = inst_b_srl | inst_b_srli;
+assign alu_op_b[9] = inst_b_sra | inst_b_srai;
+
+// Slot B forwarding: same priority as Slot A
+wire [31:0] rs1_value_b =
+    ((es_fwd_valid == 4'b1111) && (es_rf_dest == rs1_b_idx) && (rs1_b_idx != 5'b0)) ? es_rf_data :
+    ((as_fwd_valid == 4'b1111) && (as_rf_dest == rs1_b_idx) && (rs1_b_idx != 5'b0)) ? as_rf_data :
+    ((ms_fwd_valid == 4'b1111) && (ms_rf_dest == rs1_b_idx) && (rs1_b_idx != 5'b0)) ? ms_rf_data :
+    ((rf_we == 4'b1111) && (rf_waddr == rs1_b_idx) && (rs1_b_idx != 5'b0)) ? rf_wdata : rf_rdata3;
+
+wire [31:0] rs2_value_b =
+    ((es_fwd_valid == 4'b1111) && (es_rf_dest == rs2_b_idx) && (rs2_b_idx != 5'b0)) ? es_rf_data :
+    ((as_fwd_valid == 4'b1111) && (as_rf_dest == rs2_b_idx) && (rs2_b_idx != 5'b0)) ? as_rf_data :
+    ((ms_fwd_valid == 4'b1111) && (ms_rf_dest == rs2_b_idx) && (rs2_b_idx != 5'b0)) ? ms_rf_data :
+    ((rf_we == 4'b1111) && (rf_waddr == rs2_b_idx) && (rs2_b_idx != 5'b0)) ? rf_wdata : rf_rdata4;
+
+// Slot B shift-immediate flag
+wire inst_b_is_shift_imm = inst_b_slli | inst_b_srli | inst_b_srai;
+
+// Pre-compute ALU sources for Slot B
+wire [31:0] slot_b_src1 = (inst_b_lui | inst_b_auipc) ? {imm_u_b, 12'b0} : rs1_value_b;
+wire [31:0] slot_b_src2 = inst_b_lui                  ? 32'b0 :
+                          inst_b_auipc                ? (ds_pc + 32'd4) :
+                          inst_b_is_shift_imm         ? {27'b0, shamt_b} :
+                          (inst_b_i_alu && !inst_b_is_shift_imm) ? {{20{imm_i_b[11]}}, imm_i_b} :
+                          rs2_value_b;
+
+// Slot B valid and gpr_we
+wire slot_b_valid_ds = fs_dual_valid_r && ds_valid;
+wire slot_b_gpr_we   = fs_dual_valid_r;  // ALU-only always writes
+
 endmodule
+
