@@ -38,6 +38,16 @@ wire    [   3: 0]     as_fwd_valid       ;
 wire                  as_blk_valid       ;
 wire    [  31: 0]     as_rf_data         ;
 
+// Slot B fields from ES bus (at top of bus)
+wire                  as_slot_b_valid;
+wire                  as_gpr_we_b;
+wire [4:0]            as_dest_b;
+wire [31:0]           as_result_b;
+assign as_slot_b_valid = as_bus_r[259];
+assign as_gpr_we_b     = as_bus_r[258];
+assign as_dest_b       = as_bus_r[257:253];
+assign as_result_b     = as_bus_r[252:221];
+
 assign as_res_from_mem = as_bus_r[70];
 assign as_gpr_we       = as_bus_r[69];
 assign as_dest         = as_bus_r[68:64];
@@ -81,7 +91,16 @@ assign as_fwd_valid     = {4{ as_valid && as_gpr_we && !as_res_from_mem }};
 assign as_rf_data       = as_exe_result;
 assign as_blk_valid     = as_valid && as_res_from_mem;
 
+// Slot B forward from AGU
+wire [3:0]  as_fwd_valid_b = {4{ as_valid && as_slot_b_valid && as_gpr_we_b }};
+
 assign as_fwd_blk_bus = {
+    // Slot B (42 bits, 83:42)
+    as_fwd_valid_b, // 83:80
+    as_dest_b,      // 79:75
+    as_result_b,    // 74:43
+    1'b0,           // 42 (no blocking)
+    // Slot A (42 bits, 41:0)
     as_fwd_valid,
     as_dest,
     as_rf_data,
@@ -142,7 +161,17 @@ wire    [  31: 0]     ms_data_sram_rdata;
 //wire    [   1: 0]     ms_st_addr;
 //wire                  es_mem_we_m;
 assign ms_data_sram_rdata = data_sram_rdata; // Direct from BRAM (arrives this cycle)
+// Slot B fields (at top of bus)
+wire                  ms_slot_b_valid;
+wire                  ms_gpr_we_b;
+wire [4:0]            ms_dest_b;
+wire [31:0]           ms_result_b;
+
 assign {
+    ms_slot_b_valid ,                                               //259
+    ms_gpr_we_b     ,                                               //258
+    ms_dest_b       ,                                               //257:253
+    ms_result_b     ,                                               //252:221
     ms_einst        ,                                               //220:189
     es_ebreak       ,                                               //188:188
     es_ecall        ,                                               //187:187
@@ -181,6 +210,12 @@ assign ms_result        = ms_exe_result;
 assign ms_gpr_strb = {4{ms_gpr_we}};
 
 assign ms_to_ws_bus = {
+    // Slot B passthrough (39 bits, 295:257)
+    ms_slot_b_valid ,                                                 //295
+    ms_gpr_we_b     ,                                                 //294
+    ms_dest_b       ,                                                 //293:289
+    ms_result_b     ,                                                 //288:257
+    // Original (257 bits, 256:0)
     ms_data_sram_rdata,                                               //256:225
     ms_ld_addr      ,                                                 //224:223
     ms_inst_lw      ,                                                 //222:222
@@ -244,7 +279,16 @@ assign ms_rf_data       = ms_exe_result;
 wire                ms_blk_valid;
 assign ms_blk_valid     = ms_valid && ms_res_from_mem;
 
+// Slot B forward from MEM
+wire [3:0]  ms_fwd_valid_b = {4{ ms_valid && ms_slot_b_valid && ms_gpr_we_b }};
+
 assign ms_fwd_blk_bus = {
+    // Slot B (42 bits, 83:42)
+    ms_fwd_valid_b, // 83:80
+    ms_dest_b,      // 79:75
+    ms_result_b,    // 74:43
+    1'b0,           // 42 (no blocking)
+    // Slot A (42 bits, 41:0)
     ms_fwd_valid,   // 41:38
     ms_rf_dest,     // 37:33
     ms_rf_data,     // 32:1

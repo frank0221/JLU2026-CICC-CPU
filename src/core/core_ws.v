@@ -50,7 +50,19 @@ wire    [  31: 0]     ws_epc             ;
 wire                  ws_ebreak          ;
 wire                  ws_ecall           ;
 
+// Slot B fields
+wire                  ws_slot_b_valid;
+wire                  ws_gpr_we_b;
+wire [4:0]            ws_dest_b;
+wire [31:0]           ws_result_b;
+
 assign {
+    // Slot B (39 bits, 295:257)
+    ws_slot_b_valid ,                                               //295
+    ws_gpr_we_b     ,                                               //294
+    ws_dest_b       ,                                               //293:289
+    ws_result_b     ,                                               //288:257
+    // Original (257 bits, 256:0)
     ws_mem_raw  ,                                                   //256:225
     ws_ld_addr  ,                                                   //224:223
     ws_inst_lw  ,                                                   //222:222
@@ -87,7 +99,17 @@ assign rf_we            = ws_gpr_strb & {4{ws_valid}};
 assign rf_waddr         = ws_dest;
 assign rf_wdata         = ws_result_final;
 
+// Slot B writeback
+wire [3:0]  rf_we_b   = {4{ ws_valid && ws_slot_b_valid && ws_gpr_we_b }};
+wire [4:0]  rf_waddr_b = ws_dest_b;
+wire [31:0] rf_wdata_b = ws_result_b;
+
 assign ws_to_rf_bus = {
+    // Slot B (41 bits, 81:41)
+    rf_we_b,                                                        //81:78
+    rf_waddr_b,                                                     //77:73
+    rf_wdata_b,                                                     //72:41
+    // Slot A (41 bits, 40:0)
     rf_we,                                                          //40:37
     rf_waddr,                                                       //36:32
     rf_wdata                                                        //31:0
