@@ -700,7 +700,7 @@ wire slot_b_valid_ds = fs_dual_valid_r && ds_valid && !intra_hazard;
 wire slot_b_gpr_we   = fs_dual_valid_r && !intra_hazard;
 
 // Dual mispredict redirect: FS predicted dual (+8) but DS kills Slot B
-assign ds_dual_redirect    = fs_dual_valid_r && ds_valid && intra_hazard && ds_ready_go && es_allowin;
+assign ds_dual_redirect    = fs_dual_valid_r && ds_valid && intra_hazard && ds_ready_go && es_allowin && !ws_ex && !ws_mret && !es_br_taken;
 assign ds_dual_redirect_pc = ds_pc + 32'd4;
 
 endmodule
