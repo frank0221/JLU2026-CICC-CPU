@@ -24,7 +24,6 @@ module pre_if_stage(                                                // instructi
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
     input                    inst_jalr_ras       ,
-    input                    dual_consumed       ,
     input      [  31: 0]     new_pc              
     //input                    flush               ,
     //input      [ 31: 0]      flush_target      
@@ -62,7 +61,7 @@ always @ (posedge clk   ) begin
     if (reset) begin
         seq_pc <= `RESET_ADDR;
     end else if (ps_ready_go && fs_allowin) begin
-        seq_pc <= dual_consumed ? ps_pc + 32'h8 : ps_pc + 32'h4;
+        seq_pc <= ps_pc + 32'h4;
     end
 end
 

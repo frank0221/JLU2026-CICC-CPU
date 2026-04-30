@@ -24,7 +24,6 @@ module if_stage(
     output                   inst_b_type         ,
     output                   inst_jal_fs         ,
     output                   inst_jalr_ras       ,
-    output                   dual_consumed       ,
     // BHT update from EXE
     input                    bht_update_en       ,
     input      [   7: 0]     bht_update_idx      ,
@@ -125,36 +124,36 @@ assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011);
 assign inst_jal_fs = fs_valid && (fs_inst_r[6:0] == 7'b1101111);
 
 //-------------------------------------------------------------
-// Dual-fetch validity check (FS-level, on latched instructions)
-// PC always advances +4; dual_valid only controls DS's Slot B issue
+// Dual-fetch validity check (FS-level)
 //-------------------------------------------------------------
-// Slot A opcode check (on latched fs_inst_r)
-wire inst_a_is_branch = (fs_inst_r[6:0] == 7'b1100011);
-wire inst_a_is_jal    = (fs_inst_r[6:0] == 7'b1101111);
-wire inst_a_is_jalr   = (fs_inst_r[6:0] == 7'b1100111);
-wire inst_a_is_system = (fs_inst_r[6:0] == 7'b1110011);
-wire inst_a_is_fence  = (fs_inst_r[6:0] == 7'b0001111);
+// Slot A opcode check: inst_A must NOT be branch/JAL/JALR/system
+wire inst_a_is_branch = (fs_inst_r[6:0] == 7'b1100011);  // B-type
+wire inst_a_is_jal    = (fs_inst_r[6:0] == 7'b1101111);  // JAL
+wire inst_a_is_jalr   = (fs_inst_r[6:0] == 7'b1100111);  // JALR
+wire inst_a_is_system = (fs_inst_r[6:0] == 7'b1110011);  // SYSTEM/CSR
+wire inst_a_is_fence  = (fs_inst_r[6:0] == 7'b0001111);  // FENCE
 wire inst_a_blocks_b  = inst_a_is_branch | inst_a_is_jal | inst_a_is_jalr |
                          inst_a_is_system | inst_a_is_fence;
 
-// Slot B opcode check (on latched fs_inst_b_r)
+// Slot B opcode check: inst_B must be ALU-only
+// R-type (0110011), I-ALU (0010011), LUI (0110111), AUIPC (0010111)
 wire [6:0] opcode_b = fs_inst_b_r[6:0];
-wire inst_b_is_alu = (opcode_b == 7'b0110011) |
-                     (opcode_b == 7'b0010011) |
-                     (opcode_b == 7'b0110111) |
-                     (opcode_b == 7'b0010111);
+wire inst_b_is_alu = (opcode_b == 7'b0110011) |  // R-type ALU
+                     (opcode_b == 7'b0010011) |  // I-type ALU
+                     (opcode_b == 7'b0110111) |  // LUI
+                     (opcode_b == 7'b0010111);   // AUIPC
 
-// RAW hazard check
+// RAW hazard check: inst_A.rd == inst_B.rs1 or inst_B.rs2
 wire [4:0] rd_a  = fs_inst_r[11:7];
 wire [4:0] rs1_b = fs_inst_b_r[19:15];
 wire [4:0] rs2_b = fs_inst_b_r[24:20];
 wire raw_hazard = (rd_a != 5'b0) && ((rd_a == rs1_b) || (rd_a == rs2_b));
 
-// WAW check
+// WAW check: inst_A.rd == inst_B.rd (both write same register)
 wire [4:0] rd_b = fs_inst_b_r[11:7];
 wire waw_hazard = (rd_a != 5'b0) && (rd_a == rd_b);
 
-// Final dual-issue decision (for DS bus, not for PC)
+// Final dual-issue decision at FS level
 wire fs_dual_valid = fs_valid && !inst_a_blocks_b && inst_b_is_alu &&
                      !raw_hazard && !waw_hazard;
 
@@ -234,11 +233,9 @@ end
 assign pc_next = ras_predict                          ? ras_top              :
                  inst_jal_fs                          ? jal_target           :
                  (inst_b_type && bht_predict_taken)   ? (fs_pc + br_offset)  :
+                 fs_dual_valid                        ? (fs_pc + 32'd8)     :
                                                         (fs_pc + 32'd4)     ;
 
 assign inst_jalr_ras = ras_predict;
-// When FS sends a dual-valid pair to DS and DS accepts it,
-// PS must skip +8 next cycle to avoid re-fetching Slot B.
-assign dual_consumed = fs_dual_valid && fs_to_ds_valid && ds_allowin;
 
 endmodule
