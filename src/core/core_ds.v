@@ -703,5 +703,50 @@ wire slot_b_gpr_we   = fs_dual_valid_r && !intra_hazard;
 assign ds_dual_redirect    = fs_dual_valid_r && ds_valid && intra_hazard && ds_ready_go && es_allowin && !ws_ex && !ws_mret && !es_br_taken;
 assign ds_dual_redirect_pc = ds_pc + 32'd4;
 
+// ===================== Simulation Performance Counters =====================
+// synthesis translate_off
+integer cnt_cycles       = 0;
+integer cnt_slot_a       = 0;  // Slot A instructions committed
+integer cnt_slot_b       = 0;  // Slot B instructions committed (dual-issue success)
+integer cnt_dual_attempt = 0;  // FS predicted dual (fs_dual_valid_r)
+integer cnt_dual_redirect= 0;  // DS killed Slot B (redirect)
+integer cnt_stall        = 0;  // DS stall cycles (load-use)
+integer cnt_br_flush     = 0;  // Branch misprediction flushes
+
+always @(posedge clk) begin
+    if (!reset) begin
+        cnt_cycles <= cnt_cycles + 1;
+        if (ds_to_es_valid && es_allowin)
+            cnt_slot_a <= cnt_slot_a + 1;
+        if (ds_to_es_valid && es_allowin && slot_b_valid_ds)
+            cnt_slot_b <= cnt_slot_b + 1;
+        if (ds_valid && fs_dual_valid_r)
+            cnt_dual_attempt <= cnt_dual_attempt + 1;
+        if (ds_dual_redirect)
+            cnt_dual_redirect <= cnt_dual_redirect + 1;
+        if (ds_valid && !ds_ready_go)
+            cnt_stall <= cnt_stall + 1;
+        if (es_br_taken)
+            cnt_br_flush <= cnt_br_flush + 1;
+    end
+end
+
+// Print summary when simulation ends
+final begin
+    $display("========== IPC Performance Summary ==========");
+    $display("  Total cycles:        %0d", cnt_cycles);
+    $display("  Slot A commits:      %0d", cnt_slot_a);
+    $display("  Slot B commits:      %0d (dual-issue success)", cnt_slot_b);
+    $display("  Total instructions:  %0d", cnt_slot_a + cnt_slot_b);
+    $display("  IPC:                 %0f", real'(cnt_slot_a + cnt_slot_b) / real'(cnt_cycles));
+    $display("  Dual attempt:        %0d", cnt_dual_attempt);
+    $display("  Dual redirect:       %0d (hazard kills)", cnt_dual_redirect);
+    $display("  Dual success rate:   %0f%%", cnt_dual_attempt > 0 ? real'(cnt_slot_b) / real'(cnt_dual_attempt) * 100.0 : 0.0);
+    $display("  Load-use stalls:     %0d", cnt_stall);
+    $display("  Branch flushes:      %0d", cnt_br_flush);
+    $display("=============================================");
+end
+// synthesis translate_on
+
 endmodule
 
