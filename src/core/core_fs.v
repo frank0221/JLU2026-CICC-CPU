@@ -138,30 +138,27 @@ wire ras_pop_detect  = inst_jalr_fs && fs_rs1_is_link && !fs_rd_is_link;
 wire ras_pop_commit  = ras_pop_detect && fs_to_ds_valid;
 
 //-------------------------------------------------------------
-// 4-entry Return Address Stack (RAS)
+// 8-entry Return Address Stack (RAS)
+// src2 max call depth = 6, so 8 entries covers with margin
 //-------------------------------------------------------------
-reg [31:0] ras_stack [0:3];
-reg [ 1:0] ras_ptr;  // top-of-stack pointer
+reg [31:0] ras_stack [0:7];
+reg [ 2:0] ras_ptr;  // top-of-stack pointer (3-bit for 8 entries)
 
-wire [31:0] ras_top = ras_stack[ras_ptr - 2'd1];  // peek top
-wire        ras_valid = (ras_ptr != 2'd0);         // not empty
+wire [31:0] ras_top = ras_stack[ras_ptr - 3'd1];  // peek top
+wire        ras_valid = (ras_ptr != 3'd0);         // not empty
 wire        ras_predict = ras_pop_detect && ras_valid && fs_valid;
 
 always @(posedge clk) begin
     if (reset) begin
-        ras_ptr <= 2'd0;
-        ras_stack[0] <= 32'b0;
-        ras_stack[1] <= 32'b0;
-        ras_stack[2] <= 32'b0;
-        ras_stack[3] <= 32'b0;
+        ras_ptr <= 3'd0;
     end else if (ras_push_commit && ras_pop_commit) begin
         // Simultaneous push+pop (e.g. jalr x1, x1, 0): replace top
-        ras_stack[ras_ptr - 2'd1] <= fs_pc + 32'd4;
+        ras_stack[ras_ptr - 3'd1] <= fs_pc + 32'd4;
     end else if (ras_push_commit) begin
         ras_stack[ras_ptr] <= fs_pc + 32'd4;
-        ras_ptr <= ras_ptr + 2'd1;
+        ras_ptr <= ras_ptr + 3'd1;
     end else if (ras_pop_commit && ras_valid) begin
-        ras_ptr <= ras_ptr - 2'd1;
+        ras_ptr <= ras_ptr - 3'd1;
     end
 end
 
