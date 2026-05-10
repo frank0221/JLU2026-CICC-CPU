@@ -81,11 +81,7 @@ wire                 fw_or_bw       ;
 wire                 predict_taken  ;
 wire                 ds_ras_predicted;
 wire    [31:0]       ds_ras_target  ;
-wire    [2:0]        ds_tage_provider;
-wire                 ds_tage_alt    ;
 assign {
-    ds_tage_provider,                                               //166:164
-    ds_tage_alt,                                                    //163
     ds_ras_predicted,                                               //162
     ds_ras_target,                                                  //161:130
     fw_or_bw,                                                       //129
@@ -96,10 +92,8 @@ assign {
     ds_pc
 }               = fs_to_ds_bus_r;
 
-// to es — expanded for branch-in-EXE + prediction + RAS + TAGE
+// to es — expanded for branch-in-EXE + prediction + RAS
 assign ds_to_es_bus                 = {
-    ds_tage_provider,                                               //420:418 (TAGE provider)
-    ds_tage_alt,                                                    //417 (TAGE alt prediction)
     ds_ras_predicted,                                               //416 (RAS prediction)
     ds_ras_target,                                                  //415:384 (RAS target, 32 bits)
     fw_or_bw     ,                                                  //383:383 (branch prediction)

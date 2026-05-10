@@ -23,13 +23,10 @@ module if_stage(
     output                   inst_b_type         ,
     output                   inst_jal_fs         ,
     output                   inst_jalr_ras       ,
-    // TAGE update from EXE
-    input                    tage_update_en      ,
-    input      [  31: 0]     tage_update_pc      ,
-    input                    tage_update_taken   ,
-    input      [   2: 0]     tage_update_provider,
-    input                    tage_update_alt     ,
-    input                    tage_update_mispredict
+    // BHT update from EXE
+    input                    bht_update_en       ,
+    input      [   7: 0]     bht_update_idx      ,
+    input                    bht_update_taken
 );
 
 //-------------------------------------------------------------
@@ -61,17 +58,10 @@ wire                  fs_ex              ;
 
 assign fs_pc            = ps_pc;
 
-// TAGE prediction outputs (registered, available in FS)
-wire                  tage_pred_taken    ;
-wire    [   2: 0]     tage_pred_provider ;
-wire                  tage_pred_alt      ;
-
 assign fs_to_ds_bus = {
-    tage_pred_provider,                                             //166:164
-    tage_pred_alt,                                                  //163
     ras_predict,                                                    //162
     ras_predict ? ras_top : 32'b0,                                  //161:130
-    tage_pred_taken ? 1'b0 : 1'b1,                                 //129 (predict_taken: inverted for legacy compat)
+    predict_taken,                                                  //129
     fs_epc,                                                         //128:97
     fs_excode,                                                      //96:65
     fs_ex   ,                                                       //64:64
@@ -173,25 +163,35 @@ always @(posedge clk) begin
 end
 
 //-------------------------------------------------------------
-// TAGE Branch Predictor (replaces simple 2-bit BHT)
+// 2-bit BHT dynamic branch prediction
 //-------------------------------------------------------------
-tage_predictor u_tage(
-    .clk              (clk                       ),
-    .reset            (reset                     ),
-    // Read port: indexed by PS's next PC, registered output used in FS
-    .rd_pc            (ps_pc_in                  ),
-    .rd_valid         (ps_to_fs_valid && fs_allowin),
-    .pred_taken       (tage_pred_taken           ),
-    .pred_provider    (tage_pred_provider        ),
-    .pred_alt_taken   (tage_pred_alt             ),
-    // Update from EXE
-    .upd_valid        (tage_update_en            ),
-    .upd_pc           (tage_update_pc            ),
-    .upd_taken        (tage_update_taken         ),
-    .upd_provider     (tage_update_provider      ),
-    .upd_alt_taken    (tage_update_alt           ),
-    .upd_mispredict   (tage_update_mispredict    )
+wire [1:0] bht_counter;
+reg  [1:0] bht_counter_r;
+wire       bht_predict_taken;
+wire       predict_taken;
+
+branch_history_table u_bht(
+    .clk           (clk              ),
+    .reset         (reset            ),
+    .rd_idx        (ps_pc_in[9:2]    ),
+    .rd_counter    (bht_counter      ),
+    .wr_en         (bht_update_en    ),
+    .wr_idx        (bht_update_idx   ),
+    .wr_taken      (bht_update_taken )
 );
+
+always @(posedge clk) begin
+    if (reset)
+        bht_counter_r <= 2'b01;
+    else if (ps_to_fs_valid && fs_allowin)
+        bht_counter_r <= bht_counter;
+end
+
+// BHT prediction: MSB=1 => predict taken
+assign bht_predict_taken = bht_counter_r[1];
+
+// predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
+assign predict_taken = ~bht_predict_taken;
 
 // Branch target computation
 wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
@@ -202,11 +202,11 @@ wire [19:0] jal_imm = {fs_inst_r[31], fs_inst_r[19:12], fs_inst_r[20], fs_inst_r
 wire [31:0] jal_offset = {{12{jal_imm[19]}}, jal_imm, 1'b0};
 wire [31:0] jal_target = fs_pc + jal_offset;
 
-// PC next priority: RAS > JAL > TAGE branch > sequential
-assign pc_next = ras_predict                         ? ras_top              :
-                 inst_jal_fs                         ? jal_target           :
-                 (inst_b_type && tage_pred_taken)    ? (fs_pc + br_offset)  :
-                                                       (fs_pc + 32'd4)     ;
+// PC next priority: RAS > JAL > BHT branch > sequential
+assign pc_next = ras_predict                          ? ras_top              :
+                 inst_jal_fs                          ? jal_target           :
+                 (inst_b_type && bht_predict_taken)   ? (fs_pc + br_offset)  :
+                                                        (fs_pc + 32'd4)     ;
 
 // RAS prediction signal for PS
 assign inst_jalr_ras = ras_predict;

@@ -14,13 +14,10 @@ module wb_stage(
     output     [`WS_TO_CSR_BUS_WD -1:0]    ws_to_csr_bus       ,
     //ex
     output                   ws_ex               ,
-    output                   ws_mret             
-    //trace debug interface
-    //output                   debug_wb_have_inst  ,
-   // output     [  31: 0]     debug_wb_pc         ,
-    //output                   debug_wb_rf_ena     ,
-    //output     [   4: 0]     debug_wb_rf_wnum    ,
-    //output     [  31: 0]     debug_wb_rf_wdata   
+    output                   ws_mret             ,
+    // Direct DRAM data (bypasses ms_to_ws pipeline register)
+    // With BRAM output register, data arrives at WB with low Tco
+    input      [  31: 0]     data_sram_rdata
 );
 //-------------------------------------------------------------
 // pipeline
@@ -93,15 +90,19 @@ assign ws_to_rf_bus = {
     rf_wdata                                                        //31:0
 };
 
-wire [7:0]  ws_raw_byte     = (ws_ld_addr == 2'b00) ? ws_mem_raw[ 7: 0] :
-                              (ws_ld_addr == 2'b01) ? ws_mem_raw[15: 8] :
-                              (ws_ld_addr == 2'b10) ? ws_mem_raw[23:16] :
-                                                      ws_mem_raw[31:24] ;
+// Direct DRAM data for load alignment (with BRAM output register)
+// data_sram_rdata arrives at WB stage with low Tco (~0.3ns)
+wire [31:0] ws_mem_direct   = data_sram_rdata;
 
-wire [15:0] ws_raw_halfword = ws_ld_addr[1] ? ws_mem_raw[31:16]
-                                            : ws_mem_raw[15: 0] ;
+wire [7:0]  ws_raw_byte     = (ws_ld_addr == 2'b00) ? ws_mem_direct[ 7: 0] :
+                              (ws_ld_addr == 2'b01) ? ws_mem_direct[15: 8] :
+                              (ws_ld_addr == 2'b10) ? ws_mem_direct[23:16] :
+                                                      ws_mem_direct[31:24] ;
 
-assign ws_result_final = ws_inst_lw  ? ws_mem_raw :
+wire [15:0] ws_raw_halfword = ws_ld_addr[1] ? ws_mem_direct[31:16]
+                                            : ws_mem_direct[15: 0] ;
+
+assign ws_result_final = ws_inst_lw  ? ws_mem_direct :
                          ws_inst_lhu ? {16'b0, ws_raw_halfword} :
                          ws_inst_lh  ? {{16{ws_raw_halfword[15]}}, ws_raw_halfword} :
                          ws_inst_lbu ? {24'b0, ws_raw_byte} :

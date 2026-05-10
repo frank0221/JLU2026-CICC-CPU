@@ -21,13 +21,10 @@ module exe_stage(
     output     [`BR_BUS_WD -1:0]             br_bus              ,
     output                                   br_stall            ,
     output                                   es_br_taken         ,
-    // TAGE update
-    output                                   tage_update_en       ,
-    output     [  31: 0]                     tage_update_pc       ,
-    output                                   tage_update_taken    ,
-    output     [   2: 0]                     tage_update_provider ,
-    output                                   tage_update_alt      ,
-    output                                   tage_update_mispredict,
+    // BHT update
+    output                                   bht_update_en       ,
+    output     [   7: 0]                     bht_update_idx      ,
+    output                                   bht_update_taken    ,
     // DRAM interface
     output                   data_sram_wen        ,
     output     [   3: 0]     data_sram_wstrb     ,
@@ -100,12 +97,8 @@ wire                  es_fw_or_bw        ;
 
 wire                  es_ras_predicted   ;  // RAS prediction active
 wire    [  31: 0]     es_ras_target      ;  // RAS predicted return address
-wire    [   2: 0]     es_tage_provider   ;  // TAGE provider table
-wire                  es_tage_alt        ;  // TAGE alternate prediction
 
 assign {
-    es_tage_provider,                                               //420:418
-    es_tage_alt     ,                                               //417
     es_ras_predicted,                                               //416
     es_ras_target   ,                                               //415:384
     es_fw_or_bw     ,                                               //383:383
@@ -308,13 +301,10 @@ wire [31:0] es_br_target = es_inst_jalr ? jalr_target : es_correct_pc;
 
 assign br_bus = {es_br_taken, es_br_target};
 
-// TAGE update: send actual result + metadata back for TAGE update
-assign tage_update_en       = es_is_branch & es_valid & !ws_ex & !ws_mret;
-assign tage_update_pc       = es_pc;
-assign tage_update_taken    = es_actual_taken_update;
-assign tage_update_provider = es_tage_provider;
-assign tage_update_alt      = es_tage_alt;
-assign tage_update_mispredict = es_mispredict & es_valid & !ws_ex & !ws_mret;
+// BHT update: send actual result back to BHT when branch resolves
+assign bht_update_en    = es_is_branch & es_valid & !ws_ex & !ws_mret;
+assign bht_update_idx   = es_pc[9:2];
+assign bht_update_taken = es_actual_taken_update;
 
 //-------------------------------------------------------------
 // exception

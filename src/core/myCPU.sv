@@ -51,12 +51,9 @@ wire    [`WS_TO_CSR_BUS_WD -1:0]    ws_to_csr_bus      ;
 wire    [`ES_FWD_BLK_BUS_WD -1:0]   es_fwd_blk_bus     ;
 wire    [`MS_FWD_BLK_BUS_WD -1:0]   ms_fwd_blk_bus     ;
 wire                                 es_br_taken        ;
-wire                                 tage_update_en     ;
-wire [31:0]                          tage_update_pc     ;
-wire                                 tage_update_taken  ;
-wire [2:0]                           tage_update_provider;
-wire                                 tage_update_alt    ;
-wire                                 tage_update_mispredict;
+wire                                 bht_update_en      ;
+wire [7:0]                           bht_update_idx     ;
+wire                                 bht_update_taken   ;
 wire [31:0] pc_next;
 wire        inst_b_type;
 wire        inst_jal_fs;
@@ -69,8 +66,11 @@ wire [3:0]  data_sram_wstrb;
 logic [31:0] data_sram_rdata;
 logic [31:0] dram_rdata;
 logic        is_dram_addr;
-logic        dram_rd_valid_r;
+logic        dram_rd_valid_r;   // 1-cycle delayed (aligned with MS)
+logic        dram_rd_valid_r2;  // 2-cycle delayed (aligned with WB, matches BRAM output register)
 logic        mmio_rd_valid_r;
+logic        mmio_rd_valid_r2;
+logic [31:0] perip_rdata_r;     // registered MMIO data (aligned with WB)
 
 localparam logic [31:0] DRAM_ADDR_START = 32'h8010_0000;
 localparam logic [13:0] DRAM_ADDR_TAG   = DRAM_ADDR_START[31:18];
@@ -82,13 +82,19 @@ assign perip_wdata  = data_sram_wdata;
 assign perip_wstrb  = data_sram_wstrb;
 
 always_ff @(posedge clk) begin
-    dram_rd_valid_r <= is_dram_addr && ~data_sram_wen;
-    mmio_rd_valid_r <= ~is_dram_addr && ~data_sram_wen;
+    // Stage 1: EXE → MS
+    dram_rd_valid_r  <= is_dram_addr && ~data_sram_wen;
+    mmio_rd_valid_r  <= ~is_dram_addr && ~data_sram_wen;
+    // Stage 2: MS → WB (matches BRAM output register latency)
+    dram_rd_valid_r2 <= dram_rd_valid_r;
+    mmio_rd_valid_r2 <= mmio_rd_valid_r;
+    perip_rdata_r    <= perip_rdata;  // hold MMIO data for WB
 end
 
-assign data_sram_rdata = dram_rd_valid_r ? dram_rdata :
-                         mmio_rd_valid_r ? perip_rdata :
-                                           32'b0;
+// data_sram_rdata aligned with WB stage (2-cycle latency from EXE address)
+assign data_sram_rdata = dram_rd_valid_r2 ? dram_rdata :
+                         mmio_rd_valid_r2 ? perip_rdata_r :
+                                            32'b0;
 
 dram_driver dram_inst (
     .clk         (clk),
@@ -150,13 +156,10 @@ if_stage if_stage(
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
     .inst_jalr_ras(inst_jalr_ras),
-    // TAGE update from EXE
-    .tage_update_en        (tage_update_en        ),
-    .tage_update_pc        (tage_update_pc        ),
-    .tage_update_taken     (tage_update_taken     ),
-    .tage_update_provider  (tage_update_provider  ),
-    .tage_update_alt       (tage_update_alt       ),
-    .tage_update_mispredict(tage_update_mispredict)
+    // BHT update from EXE
+    .bht_update_en   (bht_update_en   ),
+    .bht_update_idx  (bht_update_idx  ),
+    .bht_update_taken(bht_update_taken)
 );
 wire flush;
 wire [31:0] flush_target;
@@ -209,13 +212,10 @@ exe_stage exe_stage(
     .br_bus         (br_bus         ),
     .br_stall       (br_stall       ),
     .es_br_taken    (es_br_taken    ),
-    // TAGE update
-    .tage_update_en        (tage_update_en        ),
-    .tage_update_pc        (tage_update_pc        ),
-    .tage_update_taken     (tage_update_taken     ),
-    .tage_update_provider  (tage_update_provider  ),
-    .tage_update_alt       (tage_update_alt       ),
-    .tage_update_mispredict(tage_update_mispredict),
+    // BHT update
+    .bht_update_en   (bht_update_en   ),
+    .bht_update_idx  (bht_update_idx  ),
+    .bht_update_taken(bht_update_taken),
     // data sram interface
     .data_sram_wen   (data_sram_wen   ),
     .data_sram_wstrb (data_sram_wstrb ),
@@ -259,13 +259,9 @@ wb_stage wb_stage(
     //to rf: for write back
     .ws_to_rf_bus   (ws_to_rf_bus   ),
     //to csr
-    .ws_to_csr_bus  (ws_to_csr_bus  )
-    //trace debug interface
-    //.debug_wb_have_inst(debug_wb_have_inst),
-    //.debug_wb_pc      (debug_wb_pc      ),
-    //.debug_wb_rf_ena  (debug_wb_ena   ),
-    //.debug_wb_rf_wnum (debug_wb_reg ),
-    //.debug_wb_rf_wdata(debug_wb_value)
+    .ws_to_csr_bus  (ws_to_csr_bus  ),
+    // Direct DRAM data (with BRAM output register, arrives at WB)
+    .data_sram_rdata(data_sram_rdata)
 );    
     
    endmodule

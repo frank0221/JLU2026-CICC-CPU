@@ -158,17 +158,19 @@ wire    [ 3: 0]     ms_fwd_valid       ;
 wire    [ 4: 0]     ms_rf_dest         ;
 wire    [31: 0]     ms_rf_data         ;
 
-// Forward ALL results including loads (load alignment is now done in MS)
-assign ms_fwd_valid     = {4{ ms_valid && ms_gpr_we }} & ms_gpr_strb;
+// With BRAM output register: load data NOT available in MS (arrives 1 cycle late)
+// Only forward non-load ALU results from MS; loads forwarded from WB instead.
+assign ms_fwd_valid     = {4{ ms_valid && ms_gpr_we && !ms_res_from_mem }} & ms_gpr_strb;
 assign ms_rf_dest       = ms_dest;
-assign ms_rf_data       = ms_result;  // includes aligned load data!
+assign ms_rf_data       = ms_exe_result;  // ALU result only (no load data here)
 
-// No more ms_blk_valid! Load-use stall reduced from 2 to 1 cycle.
+// Block DS when load is in MS (data not available yet, arrives at WB)
+wire ms_blk_valid       = ms_valid && ms_res_from_mem;
 assign ms_fwd_blk_bus = {
     ms_fwd_valid,   // 41:38
     ms_rf_dest,     // 37:33
     ms_rf_data,     // 32:1
-    1'b0            // 0:0  (ms_blk_valid = 0, never blocks)
+    ms_blk_valid    // 0:0  (blocks DS when load in MS)
 };
 
 //-------------------------------------------------------------
