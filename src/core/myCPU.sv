@@ -51,9 +51,12 @@ wire    [`WS_TO_CSR_BUS_WD -1:0]    ws_to_csr_bus      ;
 wire    [`ES_FWD_BLK_BUS_WD -1:0]   es_fwd_blk_bus     ;
 wire    [`MS_FWD_BLK_BUS_WD -1:0]   ms_fwd_blk_bus     ;
 wire                                 es_br_taken        ;
-wire                                 bht_update_en      ;
-wire [7:0]                           bht_update_idx     ;
-wire                                 bht_update_taken   ;
+wire                                 tage_update_en     ;
+wire [31:0]                          tage_update_pc     ;
+wire                                 tage_update_taken  ;
+wire [2:0]                           tage_update_provider;
+wire                                 tage_update_alt    ;
+wire                                 tage_update_mispredict;
 wire [31:0] pc_next;
 wire        inst_b_type;
 wire        inst_jal_fs;
@@ -147,10 +150,13 @@ if_stage if_stage(
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
     .inst_jalr_ras(inst_jalr_ras),
-    // BHT update from EXE
-    .bht_update_en   (bht_update_en   ),
-    .bht_update_idx  (bht_update_idx  ),
-    .bht_update_taken(bht_update_taken)
+    // TAGE update from EXE
+    .tage_update_en        (tage_update_en        ),
+    .tage_update_pc        (tage_update_pc        ),
+    .tage_update_taken     (tage_update_taken     ),
+    .tage_update_provider  (tage_update_provider  ),
+    .tage_update_alt       (tage_update_alt       ),
+    .tage_update_mispredict(tage_update_mispredict)
 );
 wire flush;
 wire [31:0] flush_target;
@@ -203,10 +209,13 @@ exe_stage exe_stage(
     .br_bus         (br_bus         ),
     .br_stall       (br_stall       ),
     .es_br_taken    (es_br_taken    ),
-    // BHT update
-    .bht_update_en   (bht_update_en   ),
-    .bht_update_idx  (bht_update_idx  ),
-    .bht_update_taken(bht_update_taken),
+    // TAGE update
+    .tage_update_en        (tage_update_en        ),
+    .tage_update_pc        (tage_update_pc        ),
+    .tage_update_taken     (tage_update_taken     ),
+    .tage_update_provider  (tage_update_provider  ),
+    .tage_update_alt       (tage_update_alt       ),
+    .tage_update_mispredict(tage_update_mispredict),
     // data sram interface
     .data_sram_wen   (data_sram_wen   ),
     .data_sram_wstrb (data_sram_wstrb ),
