@@ -25,6 +25,9 @@ module exe_stage(
     output                                   bht_update_en       ,
     output     [   7: 0]                     bht_update_idx      ,
     output                                   bht_update_taken    ,
+    // Loop predictor update
+    output     [  31: 0]                     loop_upd_pc         ,
+    output                                   loop_upd_is_backward,
     // DRAM interface
     output                   data_sram_wen        ,
     output     [   3: 0]     data_sram_wstrb     ,
@@ -305,6 +308,10 @@ assign br_bus = {es_br_taken, es_br_target};
 assign bht_update_en    = es_is_branch & es_valid & !ws_ex & !ws_mret;
 assign bht_update_idx   = es_pc[9:2];
 assign bht_update_taken = es_actual_taken_update;
+
+// Loop predictor update: reuse bht_update_en/taken, add full PC and backward flag
+assign loop_upd_pc          = es_pc;
+assign loop_upd_is_backward = ~es_fw_or_bw; // fw_or_bw: 1=forward, 0=backward
 
 //-------------------------------------------------------------
 // exception
