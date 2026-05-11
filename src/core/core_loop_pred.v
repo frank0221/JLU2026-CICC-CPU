@@ -52,14 +52,17 @@ module loop_predictor(
     wire [IDX_W-1:0]   upd_idx  = upd_pc[IDX_W+1:2];
     wire [TAG_W-1:0]   upd_tag  = upd_pc[IDX_W+TAG_W+1:IDX_W+2];
     
-    // Prediction logic (combinational)
-    wire pred_hit = valid[pred_idx] && (tag[pred_idx] == pred_tag);
-    wire pred_last_iter = pred_hit && (conf[pred_idx] >= 2'd2) && 
-                          (cur_cnt[pred_idx] == trip_cnt[pred_idx]);
+    // Prediction logic (combinational, defensive against X)
+    wire pred_valid_entry = valid[pred_idx];
+    wire pred_tag_match   = (tag[pred_idx] == pred_tag);
+    wire pred_hit = pred_valid_entry & pred_tag_match;
+    wire pred_conf_ok     = (conf[pred_idx] >= 2'd2);
+    wire pred_cnt_match   = (cur_cnt[pred_idx] == trip_cnt[pred_idx]);
+    wire pred_last_iter   = pred_hit & pred_conf_ok & pred_cnt_match;
     
     // Override BHT: only when we're confident AND this is the last iteration
     // BHT would predict taken (it's a loop), but we know it should exit
-    assign loop_override = pred_is_branch && bht_taken && pred_last_iter;
+    assign loop_override = pred_is_branch & bht_taken & pred_last_iter;
     
     // Update logic
     integer i;
@@ -67,6 +70,7 @@ module loop_predictor(
         if (reset) begin
             for (i = 0; i < ENTRIES; i = i + 1) begin
                 valid[i]    <= 1'b0;
+                tag[i]      <= {TAG_W{1'b0}};
                 conf[i]     <= 2'd0;
                 cur_cnt[i]  <= {CNT_W{1'b0}};
                 trip_cnt[i] <= {CNT_W{1'b0}};

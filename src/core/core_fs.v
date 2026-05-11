@@ -214,7 +214,8 @@ loop_predictor u_loop_pred(
 );
 
 // Final prediction: BHT taken UNLESS loop predictor overrides (last iteration)
-wire final_predict_taken = bht_predict_taken && !loop_override;
+// Use bitwise & to prevent X propagation; loop_override is already gated by inst_b_type
+wire final_predict_taken = bht_predict_taken & ~loop_override;
 
 // predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
 assign predict_taken = ~final_predict_taken;
