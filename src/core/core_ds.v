@@ -92,8 +92,10 @@ assign {
     ds_pc
 }               = fs_to_ds_bus_r;
 
-// to es — expanded for branch-in-EXE + prediction + RAS
+// to es — expanded for branch-in-EXE + prediction + RAS + M-ext
 assign ds_to_es_bus                 = {
+    is_mext      ,                                                  //420 (M-extension flag)
+    mext_op      ,                                                  //419:417 (M-ext funct3)
     ds_ras_predicted,                                               //416 (RAS prediction)
     ds_ras_target,                                                  //415:384 (RAS target, 32 bits)
     fw_or_bw     ,                                                  //383:383 (branch prediction)
@@ -339,6 +341,19 @@ assign inst_srai        = opcode_d[7'h13] & funct3_d[3'h5] & funct7_d[7'h20];
 assign inst_auipc       = opcode_d[7'h17];
 assign inst_lui        = opcode_d[7'h37];
 
+// M-extension instructions (all R-type: opcode=0x33, funct7=0x01)
+wire inst_mul    = opcode_d[7'h33] & funct3_d[3'h0] & funct7_d[7'h01];
+wire inst_mulh   = opcode_d[7'h33] & funct3_d[3'h1] & funct7_d[7'h01];
+wire inst_mulhsu = opcode_d[7'h33] & funct3_d[3'h2] & funct7_d[7'h01];
+wire inst_mulhu  = opcode_d[7'h33] & funct3_d[3'h3] & funct7_d[7'h01];
+wire inst_div    = opcode_d[7'h33] & funct3_d[3'h4] & funct7_d[7'h01];
+wire inst_divu   = opcode_d[7'h33] & funct3_d[3'h5] & funct7_d[7'h01];
+wire inst_rem    = opcode_d[7'h33] & funct3_d[3'h6] & funct7_d[7'h01];
+wire inst_remu   = opcode_d[7'h33] & funct3_d[3'h7] & funct7_d[7'h01];
+wire is_mext     = inst_mul | inst_mulh | inst_mulhsu | inst_mulhu |
+                   inst_div | inst_divu | inst_rem | inst_remu;
+wire [2:0] mext_op = funct3; // reuse funct3 directly
+
 // branch & jump inst
 assign inst_jal         = opcode_d[7'h6f];
 assign inst_jalr        = opcode_d[7'h67] & funct3_d[3'h0];
@@ -389,7 +404,7 @@ assign use_rs1          = ~(inst_jal | inst_lui | inst_auipc | inst_fence_i | in
 assign use_rs2          = inst_add | inst_sub | inst_slt | inst_sltu | inst_and | inst_or |
                           inst_xor | inst_sll | inst_srl | inst_sra | inst_sb | inst_sh |
                           inst_sw | inst_beq | inst_bne | inst_blt | inst_bge | inst_bltu |
-                          inst_bgeu;
+                          inst_bgeu | is_mext;
 assign rs1_is_4         = inst_jal | inst_jalr;
 assign rs1_is_imm_u     = inst_lui | inst_auipc;
 assign rs2_is_imm       = inst_addi | inst_slti | inst_sltiu | inst_andi | inst_ori | inst_xori |
