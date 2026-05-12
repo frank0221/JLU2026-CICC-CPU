@@ -310,8 +310,10 @@ assign bht_update_idx   = es_pc[9:2];
 assign bht_update_taken = es_actual_taken_update;
 
 // Loop predictor update: reuse bht_update_en/taken, add full PC and backward flag
+// IMPORTANT: backward must be from ACTUAL direction (target < PC), NOT from predict_taken
+// because predict_taken gets modified by the loop predictor override, creating a feedback loop
 assign loop_upd_pc          = es_pc;
-assign loop_upd_is_backward = ~es_fw_or_bw; // fw_or_bw: 1=forward, 0=backward
+assign loop_upd_is_backward = es_is_branch & (es_br_b_target < es_pc); // actual backward check
 
 //-------------------------------------------------------------
 // exception
