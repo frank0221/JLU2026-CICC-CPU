@@ -194,7 +194,8 @@ end
 assign bht_predict_taken = bht_counter_r[1];
 
 // predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
-assign predict_taken = ~bht_predict_taken;
+// Must reflect FINAL prediction (BHT + loop override) for correct EXE mispredict detection
+assign predict_taken = ~final_predict_taken;
 
 //-------------------------------------------------------------
 // Loop Predictor — queried with ps_pc_in (same pattern as BHT)
