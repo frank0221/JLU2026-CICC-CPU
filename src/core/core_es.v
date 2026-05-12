@@ -301,7 +301,11 @@ assign es_br_taken = es_b_mispredict_raw | es_jalr_redirect;
 assign br_stall = es_jalr_redirect;
 
 // Correct PC for mispredicted branches (es_br_b_target from DS, no adder!)
-wire [31:0] es_correct_pc = es_actual_taken_redirect ? es_br_b_target : (es_pc + 32'd4);
+// Optimization: use es_fw_or_bw (register direct, no comparison needed) instead of
+// es_actual_taken_redirect. On mispredict, actual != predicted, so:
+//   forward (fw_or_bw=1, predicted NOT taken) → actually taken → correct = br_b_target
+//   backward (fw_or_bw=0, predicted taken) → actually NOT taken → correct = pc+4
+wire [31:0] es_correct_pc = es_fw_or_bw ? es_br_b_target : (es_pc + 32'd4);
 
 // br_bus: only carries JALR redirect (registered path in PS)
 assign br_bus = {es_jalr_redirect, jalr_target};

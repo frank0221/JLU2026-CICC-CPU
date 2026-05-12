@@ -198,6 +198,8 @@ branch_history_table u_bht(
 always @(posedge clk) begin
     if (reset)
         bht_counter_r <= 2'b01;
+    else if (es_b_mispredict)
+        bht_counter_r <= 2'b01;  // safe default on mispredict (breaks critical path)
     else if (ps_to_fs_valid && fs_allowin)
         bht_counter_r <= bht_counter;
 end
@@ -230,6 +232,8 @@ loop_predictor u_loop_pred(
 always @(posedge clk) begin
     if (reset)
         loop_override_r <= 1'b0;
+    else if (es_b_mispredict)
+        loop_override_r <= 1'b0;  // safe default: don't override BHT (breaks critical path)
     else if (ps_to_fs_valid && fs_allowin)
         loop_override_r <= loop_override;
 end
