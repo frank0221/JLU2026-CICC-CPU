@@ -26,7 +26,10 @@ module if_stage(
     // BHT update from EXE
     input                    bht_update_en       ,
     input      [   7: 0]     bht_update_idx      ,
-    input                    bht_update_taken
+    input                    bht_update_taken    ,
+    // Loop predictor update from EXE
+    input      [  31: 0]     loop_upd_pc         ,
+    input                    loop_upd_is_backward
 );
 
 //-------------------------------------------------------------
@@ -193,6 +196,34 @@ assign bht_predict_taken = bht_counter_r[1];
 // predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
 assign predict_taken = ~bht_predict_taken;
 
+//-------------------------------------------------------------
+// Loop Predictor — queried with ps_pc_in (same pattern as BHT)
+// Result registered, used next cycle when instruction is in FS
+//-------------------------------------------------------------
+wire loop_override;
+reg  loop_override_r;
+
+loop_predictor u_loop_pred(
+    .clk            (clk                ),
+    .reset          (reset              ),
+    .pred_pc        (ps_pc_in           ),  // query with NEXT cycle's fs_pc
+    .loop_override  (loop_override      ),
+    .upd_en         (bht_update_en      ),  // reuse BHT update enable
+    .upd_pc         (loop_upd_pc        ),
+    .upd_taken      (bht_update_taken   ),  // reuse BHT update taken
+    .upd_is_backward(loop_upd_is_backward)
+);
+
+always @(posedge clk) begin
+    if (reset)
+        loop_override_r <= 1'b0;
+    else if (ps_to_fs_valid && fs_allowin)
+        loop_override_r <= loop_override;
+end
+
+// Final prediction: BHT taken UNLESS loop predictor says exit
+wire final_predict_taken = bht_predict_taken & ~loop_override_r;
+
 // Branch target computation
 wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
 wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};
@@ -202,11 +233,11 @@ wire [19:0] jal_imm = {fs_inst_r[31], fs_inst_r[19:12], fs_inst_r[20], fs_inst_r
 wire [31:0] jal_offset = {{12{jal_imm[19]}}, jal_imm, 1'b0};
 wire [31:0] jal_target = fs_pc + jal_offset;
 
-// PC next priority: RAS > JAL > BHT branch > sequential
-assign pc_next = ras_predict                          ? ras_top              :
-                 inst_jal_fs                          ? jal_target           :
-                 (inst_b_type && bht_predict_taken)   ? (fs_pc + br_offset)  :
-                                                        (fs_pc + 32'd4)     ;
+// PC next priority: RAS > JAL > BHT+LoopPred branch > sequential
+assign pc_next = ras_predict                             ? ras_top              :
+                 inst_jal_fs                             ? jal_target           :
+                 (inst_b_type && final_predict_taken)    ? (fs_pc + br_offset)  :
+                                                           (fs_pc + 32'd4)     ;
 
 // RAS prediction signal for PS
 assign inst_jalr_ras = ras_predict;

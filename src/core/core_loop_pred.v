@@ -1,89 +1,109 @@
-`timescale 1ns / 1ps
+`include "core.v"
 
-module loop_predictor #(
-    parameter ENTRIES = 16,
-    parameter TAG_W   = 12,
-    parameter CNT_W   = 10
-)(
-    input  wire               clk,
-    input  wire               reset,
+// Loop Predictor - detects loop branches and predicts loop exit
+//
+// Design: 16-entry direct-mapped, indexed by PC[5:2], tag PC[13:6]
+// Prediction: when confident & last iteration, override BHT -> NOT taken
+//
+// PS-level query: pred_pc = ps_pc_in (next cycle's fs_pc)
+// Result registered in FS, used same cycle as fs_pc -- zero timing impact
 
-    // Prediction Interface (FS stage)
-    input  wire [31:0]        pred_pc,
-    input  wire               pred_is_branch,
-    input  wire               bht_taken,
-    output wire               loop_override,
-
-    // Update Interface (EXE stage)
-    input  wire               upd_en,
-    input  wire [31:0]        upd_pc,
-    input  wire               upd_taken,
-    input  wire               upd_is_backward
+module loop_predictor(
+    input                clk,
+    input                reset,
+    
+    // Prediction port (combinational, queried with ps_pc_in)
+    input      [31:0]    pred_pc,
+    output               loop_override,  // 1 = override BHT, predict NOT taken
+    
+    // Update port (from EXE stage)
+    input                upd_en,         // branch resolved
+    input      [31:0]    upd_pc,         // branch PC
+    input                upd_taken,      // actual outcome
+    input                upd_is_backward // backward branch (target < pc)
 );
 
-    localparam IDX_W = $clog2(ENTRIES);
-
-    reg [ENTRIES-1:0]   valid;
-    reg [TAG_W-1:0]     tag      [ENTRIES-1:0];
-    reg [1:0]           conf     [ENTRIES-1:0]; // 0: INVALID, 1: LEARNING, 2: ACTIVE, 3: STEADY
-    reg [CNT_W-1:0]     cur_cnt  [ENTRIES-1:0];
-    reg [CNT_W-1:0]     trip_cnt [ENTRIES-1:0];
-
-    // Prediction indexing
+    localparam ENTRIES = 16;
+    localparam IDX_W   = 4;
+    localparam TAG_W   = 8;
+    localparam CNT_W   = 12;  // max trip count = 4095
+    
+    // Table
+    reg                valid     [0:ENTRIES-1];
+    reg  [TAG_W-1:0]   tag       [0:ENTRIES-1];
+    reg  [CNT_W-1:0]   trip_cnt  [0:ENTRIES-1];
+    reg  [CNT_W-1:0]   cur_cnt   [0:ENTRIES-1];
+    reg  [1:0]         conf      [0:ENTRIES-1];
+    
+    // Index and tag extraction
     wire [IDX_W-1:0]   pred_idx = pred_pc[IDX_W+1:2];
     wire [TAG_W-1:0]   pred_tag = pred_pc[IDX_W+TAG_W+1:IDX_W+2];
-
-    // Update indexing
+    
     wire [IDX_W-1:0]   upd_idx  = upd_pc[IDX_W+1:2];
     wire [TAG_W-1:0]   upd_tag  = upd_pc[IDX_W+TAG_W+1:IDX_W+2];
-
-    // Defensive Prediction Logic
-    // Use === to handle X during simulation startup
-    wire pred_valid_bit = (valid[pred_idx] === 1'b1);
-    wire pred_tag_match = (tag[pred_idx] === pred_tag);
-    wire pred_hit       = pred_valid_bit & pred_tag_match;
     
-    wire pred_active    = (conf[pred_idx] >= 2'd2);
-    wire pred_cnt_match = (cur_cnt[pred_idx] == trip_cnt[pred_idx]);
+    // Prediction logic (combinational)
+    // No pred_is_branch/bht_taken gates needed:
+    //   - inst_b_type gate in FS pc_next MUX handles non-branches
+    //   - We predict "last iteration" regardless of BHT state
+    wire pred_hit       = valid[pred_idx] & (tag[pred_idx] == pred_tag);
+    wire pred_conf_ok   = (conf[pred_idx] >= 2'd2);
+    wire pred_last_iter = pred_hit & pred_conf_ok &
+                          (cur_cnt[pred_idx] == trip_cnt[pred_idx]);
     
-    // Only override if it's a branch, BHT says Taken, and we are at the loop end
-    assign loop_override = pred_is_branch & bht_taken & pred_hit & pred_active & pred_cnt_match;
-
+    assign loop_override = pred_last_iter;
+    
+    // Update logic
     integer i;
     always @(posedge clk) begin
         if (reset) begin
-            valid <= {ENTRIES{1'b0}};
             for (i = 0; i < ENTRIES; i = i + 1) begin
-                tag[i]      <= 0;
-                conf[i]     <= 0;
-                cur_cnt[i]  <= 0;
-                trip_cnt[i] <= 0;
+                valid[i]    <= 1'b0;
+                tag[i]      <= {TAG_W{1'b0}};
+                conf[i]     <= 2'd0;
+                cur_cnt[i]  <= {CNT_W{1'b0}};
+                trip_cnt[i] <= {CNT_W{1'b0}};
             end
         end else if (upd_en && upd_is_backward) begin
-            if (tag[upd_idx] != upd_tag || !valid[upd_idx]) begin
-                // New loop or aliasing
-                valid[upd_idx]    <= 1'b1;
-                tag[upd_idx]      <= upd_tag;
-                conf[upd_idx]     <= 2'd1; // LEARNING
-                cur_cnt[upd_idx]  <= 1;
-                trip_cnt[upd_idx] <= 0;
-            end else begin
+            if (valid[upd_idx] && tag[upd_idx] == upd_tag) begin
                 if (upd_taken) begin
-                    // Still in loop
                     cur_cnt[upd_idx] <= cur_cnt[upd_idx] + 1;
                 end else begin
-                    // Loop Exit detected
-                    if (conf[upd_idx] == 2'd1) begin
-                        trip_cnt[upd_idx] <= cur_cnt[upd_idx];
-                        conf[upd_idx]     <= 2'd2; // ACTIVE
-                    end else if (cur_cnt[upd_idx] == trip_cnt[upd_idx]) begin
-                        if (conf[upd_idx] < 2'd3) conf[upd_idx] <= conf[upd_idx] + 1;
-                    end else begin
-                        // Trip count changed - back to learning
-                        conf[upd_idx] <= 2'd1;
-                    end
-                    cur_cnt[upd_idx] <= 0;
+                    case (conf[upd_idx])
+                        2'd0: begin
+                            trip_cnt[upd_idx] <= cur_cnt[upd_idx];
+                            cur_cnt[upd_idx]  <= {CNT_W{1'b0}};
+                            conf[upd_idx]     <= 2'd1;
+                        end
+                        2'd1: begin
+                            if (cur_cnt[upd_idx] == trip_cnt[upd_idx]) begin
+                                conf[upd_idx]    <= 2'd2;
+                                cur_cnt[upd_idx] <= {CNT_W{1'b0}};
+                            end else begin
+                                trip_cnt[upd_idx] <= cur_cnt[upd_idx];
+                                cur_cnt[upd_idx]  <= {CNT_W{1'b0}};
+                                conf[upd_idx]     <= 2'd0;
+                            end
+                        end
+                        default: begin
+                            if (cur_cnt[upd_idx] == trip_cnt[upd_idx]) begin
+                                cur_cnt[upd_idx] <= {CNT_W{1'b0}};
+                                if (conf[upd_idx] < 2'd3)
+                                    conf[upd_idx] <= conf[upd_idx] + 1;
+                            end else begin
+                                trip_cnt[upd_idx] <= cur_cnt[upd_idx];
+                                cur_cnt[upd_idx]  <= {CNT_W{1'b0}};
+                                conf[upd_idx]     <= 2'd0;
+                            end
+                        end
+                    endcase
                 end
+            end else if (upd_taken) begin
+                valid[upd_idx]    <= 1'b1;
+                tag[upd_idx]      <= upd_tag;
+                cur_cnt[upd_idx]  <= {{(CNT_W-1){1'b0}}, 1'b1};
+                trip_cnt[upd_idx] <= {CNT_W{1'b0}};
+                conf[upd_idx]     <= 2'd0;
             end
         end
     end
