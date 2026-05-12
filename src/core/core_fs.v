@@ -27,7 +27,8 @@ module if_stage(
     input                    bht_update_en       ,
     input      [   7: 0]     bht_update_idx      ,
     input                    bht_update_taken    ,
-    // Loop predictor update from EXE
+    // Loop predictor updates from EXE
+    input                    loop_upd_en         ,
     input      [  31: 0]     loop_upd_pc         ,
     input                    loop_upd_is_backward
 );
@@ -203,19 +204,28 @@ loop_predictor u_loop_pred(
     .reset          (reset              ),
     // Prediction (combinational, FS stage)
     .pred_pc        (fs_pc              ),
-    .pred_is_branch (inst_b_type        ),
+    // Defensive gating: only allow prediction if the instruction is valid
+    .pred_is_branch (inst_b_type & fs_valid), 
     .bht_taken      (bht_predict_taken  ),
     .loop_override  (loop_override      ),
     // Update from EXE
-    .upd_en         (bht_update_en      ),
+    .upd_en         (loop_upd_en        ),
     .upd_pc         (loop_upd_pc        ),
     .upd_taken      (bht_update_taken   ),
     .upd_is_backward(loop_upd_is_backward)
 );
 
-// Final prediction: BHT taken UNLESS loop predictor overrides (last iteration)
-// Use bitwise & to prevent X propagation; loop_override is already gated by inst_b_type
-wire final_predict_taken = bht_predict_taken & ~loop_override;
+// Register loop_override to break critical path (pc_next → IROM → fs_inst_r)
+// 1-cycle delay is acceptable: EXE redirect still catches mispredictions
+reg loop_override_r;
+always @(posedge clk) begin
+    if (reset)
+        loop_override_r <= 1'b0;
+    else
+        loop_override_r <= loop_override;
+end
+
+wire final_predict_taken = bht_predict_taken & ~loop_override_r;
 
 // predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
 assign predict_taken = ~final_predict_taken;
@@ -229,11 +239,11 @@ wire [19:0] jal_imm = {fs_inst_r[31], fs_inst_r[19:12], fs_inst_r[20], fs_inst_r
 wire [31:0] jal_offset = {{12{jal_imm[19]}}, jal_imm, 1'b0};
 wire [31:0] jal_target = fs_pc + jal_offset;
 
-// PC next priority: RAS > JAL > BHT branch > sequential
-assign pc_next = ras_predict                               ? ras_top              :
-                 inst_jal_fs                               ? jal_target           :
-                 (inst_b_type && final_predict_taken)       ? (fs_pc + br_offset)  :
-                                                              (fs_pc + 32'd4)     ;
+// PC next priority: RAS > JAL > Loop Predictor Override > BHT branch > sequential
+assign pc_next = ras_predict                          ? ras_top              :
+                 inst_jal_fs                          ? jal_target           :
+                 (inst_b_type && final_predict_taken) ? (fs_pc + br_offset)  :
+                                                        (fs_pc + 32'd4)     ;
 
 // RAS prediction signal for PS
 assign inst_jalr_ras = ras_predict;
