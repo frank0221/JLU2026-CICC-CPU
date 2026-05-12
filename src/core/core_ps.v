@@ -21,7 +21,10 @@ module pre_if_stage(                                                // instructi
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
     input      [  31: 0]     new_pc              ,
-    input                    inst_jalr_ras       
+    input                    inst_jalr_ras       ,
+    // B-type mispredict combinational bypass from EXE (2-cycle penalty)
+    input                    es_b_mispredict     ,
+    input      [  31: 0]     es_b_correct_pc     
     );
 
 //-------------------------------------------------------------
@@ -90,9 +93,11 @@ end
 // Combinational redirect from FS (zero penalty JAL & predicted branch)
 wire new_pc_judge = inst_b_type | inst_jal_fs | inst_jalr_ras;
 
+// Priority: exception > JALR(registered) > B-type mispredict(combinational) > FS prediction > seq
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           redirect_valid            ? redirect_target :
+                          es_b_mispredict           ? es_b_correct_pc :
                           new_pc_judge              ? new_pc    :
                           seq_pc;
 

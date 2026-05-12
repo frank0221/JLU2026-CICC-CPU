@@ -21,6 +21,9 @@ module exe_stage(
     output     [`BR_BUS_WD -1:0]             br_bus              ,
     output                                   br_stall            ,
     output                                   es_br_taken         ,
+    // B-type mispredict combinational bypass (2-cycle penalty)
+    output                                   es_b_mispredict     ,
+    output     [  31: 0]                     es_b_correct_pc     ,
     // BHT update
     output                                   bht_update_en       ,
     output     [   7: 0]                     bht_update_idx      ,
@@ -287,22 +290,25 @@ wire [31:0] jalr_offset = {{20{es_imm[11]}}, es_imm};
 wire [31:0] jalr_target = (es_rs1_value + jalr_offset) & ~32'h1;
 wire jalr_ras_hit = es_ras_predicted && (es_ras_target == jalr_target);
 
-// Only redirect on mispredict or JALR-without-RAS-hit
-assign es_br_taken = ((es_mispredict) | (es_inst_jalr & !jalr_ras_hit))
-                   & es_valid & !ws_ex & !ws_mret;
+// Separate B-type mispredict (2-cycle combinational) from JALR redirect (3-cycle registered)
+wire es_b_mispredict_raw = es_mispredict & es_valid & !ws_ex & !ws_mret;
+wire es_jalr_redirect    = es_inst_jalr & !jalr_ras_hit & es_valid & !ws_ex & !ws_mret;
 
-assign br_stall = es_br_taken;
+// es_br_taken: ANY redirect (used by DS to squash wrong instruction)
+assign es_br_taken = es_b_mispredict_raw | es_jalr_redirect;
 
-// Branch target calculation (JAL in FS, br_b_target pre-computed in DS)
-// jalr_offset and jalr_target are already computed above for RAS check
+// br_stall: only JALR redirect needs to stall FS (3-cycle path)
+assign br_stall = es_jalr_redirect;
 
 // Correct PC for mispredicted branches (es_br_b_target from DS, no adder!)
 wire [31:0] es_correct_pc = es_actual_taken_redirect ? es_br_b_target : (es_pc + 32'd4);
 
-// Branch target: only JALR and mispredict need targets now
-wire [31:0] es_br_target = es_inst_jalr ? jalr_target : es_correct_pc;
+// br_bus: only carries JALR redirect (registered path in PS)
+assign br_bus = {es_jalr_redirect, jalr_target};
 
-assign br_bus = {es_br_taken, es_br_target};
+// B-type mispredict: combinational bypass to PS (2-cycle path)
+assign es_b_mispredict  = es_b_mispredict_raw;
+assign es_b_correct_pc  = es_correct_pc;
 
 // BHT update: send actual result back to BHT when branch resolves
 assign bht_update_en    = es_is_branch & es_valid & !ws_ex & !ws_mret;
