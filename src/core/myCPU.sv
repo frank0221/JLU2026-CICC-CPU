@@ -159,19 +159,10 @@ if_stage if_stage(
     // BHT update from EXE
     .bht_update_en   (bht_update_en   ),
     .bht_update_idx  (bht_update_idx  ),
-    .bht_update_taken(bht_update_taken),
-    // Loop updates
-    .loop_upd_en     (loop_upd_en     ),
-    .loop_upd_pc     (loop_upd_pc     ),
-    .loop_upd_is_backward(loop_upd_is_backward)
+    .bht_update_taken(bht_update_taken)
 );
 wire flush;
 wire [31:0] flush_target;
-// Loop Predictor updates
-wire        loop_upd_en;
-wire [31:0] loop_upd_pc;
-wire        loop_upd_is_backward;
-
 // ID stage
 id_stage id_stage(
     .clk            (clk            ),
@@ -225,10 +216,6 @@ exe_stage exe_stage(
     .bht_update_en   (bht_update_en   ),
     .bht_update_idx  (bht_update_idx  ),
     .bht_update_taken(bht_update_taken),
-    // Loop update
-    .loop_upd_en     (loop_upd_en     ),
-    .loop_upd_pc     (loop_upd_pc     ),
-    .loop_upd_is_backward(loop_upd_is_backward),
     // data sram interface
     .data_sram_wen   (data_sram_wen   ),
     .data_sram_wstrb (data_sram_wstrb ),
