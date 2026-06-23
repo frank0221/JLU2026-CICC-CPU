@@ -55,6 +55,10 @@ wire    [  31: 0]     fs_pc              ;
 wire    [  31: 0]     fs_epc             ;
 wire    [  31: 0]     fs_excode          ;
 wire                  fs_ex              ;
+wire                  predict_taken      ;
+wire    [  31: 0]     ras_top            ;
+wire                  ras_valid          ;
+wire                  ras_predict        ;
 
 assign fs_pc            = ps_pc;
 
@@ -144,9 +148,9 @@ wire ras_pop_commit  = ras_pop_detect && fs_to_ds_valid;
 reg [31:0] ras_stack [0:7];
 reg [ 2:0] ras_ptr;  // top-of-stack pointer (3-bit for 8 entries)
 
-wire [31:0] ras_top = ras_stack[ras_ptr - 3'd1];  // peek top
-wire        ras_valid = (ras_ptr != 3'd0);         // not empty
-wire        ras_predict = ras_pop_detect && ras_valid && fs_valid;
+assign ras_top = ras_stack[ras_ptr - 3'd1];        // peek top
+assign ras_valid = (ras_ptr != 3'd0);              // not empty
+assign ras_predict = ras_pop_detect && ras_valid && fs_valid;
 
 always @(posedge clk) begin
     if (reset) begin
@@ -168,7 +172,6 @@ end
 wire [1:0] bht_counter;
 reg  [1:0] bht_counter_r;
 wire       bht_predict_taken;
-wire       predict_taken;
 
 branch_history_table u_bht(
     .clk           (clk              ),

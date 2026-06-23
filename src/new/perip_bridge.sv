@@ -60,6 +60,16 @@ module perip_bridge(
                     else if (perip_wdata == 32'hFFFF_FFFF) cnt_enable_cpu <= 1'b0;
                 end
             endcase
+`ifdef VERILATOR
+            if ($test$plusargs("trace_mmio")) begin
+                case (perip_addr)
+                    LED_ADDR: $display("[mmio] t=%0t LED <= 0x%08x", $time, perip_wdata);
+                    SEG_ADDR: $display("[mmio] t=%0t SEG <= 0x%08x", $time, perip_wdata);
+                    CNT_ADDR: $display("[mmio] t=%0t CNT <= 0x%08x", $time, perip_wdata);
+                    default:  $display("[mmio] t=%0t [0x%08x] <= 0x%08x", $time, perip_addr, perip_wdata);
+                endcase
+            end
+`endif
         end
     end
 

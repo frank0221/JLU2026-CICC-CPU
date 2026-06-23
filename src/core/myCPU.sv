@@ -1,4 +1,5 @@
 `include "core.v"
+`include "core_csr.v"
 
 module myCPU (
     input  logic         cpu_rst,
@@ -179,7 +180,8 @@ id_stage id_stage(
     .es_fwd_blk_bus (es_fwd_blk_bus ),
     .ms_fwd_blk_bus (ms_fwd_blk_bus ),
     //to rf: for write back
-    .ws_to_rf_bus   (ws_to_rf_bus   )
+    .ws_to_rf_bus   (ws_to_rf_bus   ),
+    .ws_to_csr_bus  (ws_to_csr_bus  )
 );
 // EXE stage
 exe_stage exe_stage(
@@ -258,5 +260,15 @@ wb_stage wb_stage(
     //.debug_wb_rf_wnum (debug_wb_reg ),
     //.debug_wb_rf_wdata(debug_wb_value)
 );    
+
+csr_file csr_file(
+    .clk            (clk            ),
+    .reset          (reset          ),
+    .csr_raddr      (csr_raddr      ),
+    .csr_rdata      (csr_rdata      ),
+    .csr_mtvec      (csr_mtvec      ),
+    .csr_mepc       (csr_mepc       ),
+    .ws_to_csr_bus  (ws_to_csr_bus  )
+);
     
    endmodule
