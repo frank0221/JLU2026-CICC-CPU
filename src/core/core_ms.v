@@ -35,6 +35,7 @@ wire                  ms_inst_lbu        ;
 wire                  ms_res_from_mem    ;
 wire                  ms_gpr_we          ;
 wire                  ms_csr_op          ;
+wire                  ms_csr_we          ;
 wire    [   4: 0]     ms_dest            ;
 wire    [  11: 0]     ms_csr_addr        ;
 wire    [  31: 0]     ms_exe_result      ;
@@ -61,6 +62,7 @@ assign {
     es_ex           ,                                               //122:122
     es_mret         ,                                               //121:121
     ms_csr_op       ,                                               //120:120
+    ms_csr_we       ,
     ms_csr_addr     ,                                               //119:108
     ms_csr_wdata    ,                                               //107:76
     ms_inst_lw      ,                                               //75:75
@@ -124,6 +126,7 @@ assign ms_to_ws_bus = {
     ms_ex       ,                                                   //119:119
     ms_mret     ,                                                   //118:118
     ms_csr_op   ,                                                   //117:117
+    ms_csr_we   ,
     ms_csr_addr ,                                                   //116:105
     ms_csr_wdata,                                                   //104:73
     ms_gpr_strb ,                                                   //72:69
@@ -167,6 +170,8 @@ assign ms_rf_data       = ms_exe_result;  // ALU result only (no load data here)
 // Block DS when load is in MS (data not available yet, arrives at WB)
 wire ms_blk_valid       = ms_valid && ms_res_from_mem;
 assign ms_fwd_blk_bus = {
+    ms_valid && ms_csr_we && !ws_ex && !ws_mret, // 54:54
+    ms_csr_addr,                                 // 53:42
     ms_fwd_valid,   // 41:38
     ms_rf_dest,     // 37:33
     ms_rf_data,     // 32:1

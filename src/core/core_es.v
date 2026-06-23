@@ -54,6 +54,7 @@ wire                  es_inst_sh         ;
 wire                  es_inst_sb         ;
 wire    [   9: 0]     es_alu_op          ;
 wire                  es_csr_op          ;
+wire                  es_csr_we          ;
 wire                  es_rs1_is_4        ;
 wire                  es_rs1_is_imm_u    ;
 wire                  es_rs2_is_zero     ;
@@ -104,30 +105,39 @@ wire                  es_fw_or_bw        ;
 wire                  es_ras_predicted   ;  // RAS prediction active
 wire    [  31: 0]     es_ras_target      ;  // RAS predicted return address
 
+// M-extension signals
+wire                  es_is_mext         ;
+wire    [   2: 0]     es_mext_op         ;
+wire                  mul_done_r         ;
+wire                  div_done           ;
+
 assign {
-    es_ras_predicted,                                               //416
-    es_ras_target   ,                                               //415:384
-    es_fw_or_bw     ,                                               //383:383
-    es_br_b_target  ,                                               //382:351
-    es_inst_jal     ,                                               //350:350
-    es_inst_beq     ,                                               //349:349
-    es_inst_bne     ,                                               //348:348
-    es_inst_blt     ,                                               //347:347
-    es_inst_bge     ,                                               //346:346
-    es_inst_bltu    ,                                               //345:345
-    es_inst_bgeu    ,                                               //344:344
-    es_einst        ,                                               //343:312
-    inst_ebreak     ,                                               //311:311
-    inst_ecall      ,                                               //310:310
-    es_inst_jl      ,                                               //309:309
-    ds_epc          ,                                               //308:277
-    ds_excode       ,                                               //276:245
-    ds_ex           ,                                               //244:244
-    inst_mret       ,                                               //243:243
-    es_csr_addr     ,                                               //242:231
-    es_csr_rdata    ,                                               //230:199
-    es_csr_wdata    ,                                               //198:167
-    es_inst_lw      ,                                               //166:166
+    es_is_mext      ,
+    es_mext_op      ,
+    es_ras_predicted,
+    es_ras_target   ,
+    es_fw_or_bw     ,
+    es_br_b_target  ,
+    es_inst_jal     ,
+    es_inst_beq     ,
+    es_inst_bne     ,
+    es_inst_blt     ,
+    es_inst_bge     ,
+    es_inst_bltu    ,
+    es_inst_bgeu    ,
+    es_einst        ,
+    inst_ebreak     ,
+    inst_ecall      ,
+    es_inst_jl      ,
+    ds_epc          ,
+    ds_excode       ,
+    ds_ex           ,
+    inst_mret       ,
+    es_csr_addr     ,
+    es_csr_rdata    ,
+    es_csr_wdata    ,
+    es_csr_we       ,
+    es_inst_lw      ,
     es_inst_lh      ,                                               //165:165
     es_inst_lhu     ,                                               //164:164
     es_inst_lb      ,                                               //163:163
@@ -160,9 +170,6 @@ wire    [  31: 0]     es_epc             ;
 wire                  es_ex              ;
 wire    [  31: 0]     es_excode          ;
 
-// wire [31:0] es_dram_rdata;
-// assign es_dram_rdata = {32{es_res_from_mem} & data_sram_rdata};
-
 assign es_to_ms_bus = {
     es_einst        ,                                               //220:189
     inst_ebreak     ,                                               //188:188
@@ -172,6 +179,7 @@ assign es_to_ms_bus = {
     es_ex           ,                                               //122:122
     inst_mret       ,                                               //121:121
     es_csr_op       ,                                               //120:120
+    es_csr_we       ,
     es_csr_addr     ,                                               //119:108
     es_csr_wdata    ,                                               //107:76
     es_inst_lw      ,                                               //75:75
@@ -190,7 +198,11 @@ assign es_to_ms_bus = {
 reg                   es_valid           ;
 wire                  es_ready_go        ;
 
-assign es_ready_go      = 1'b1;
+// M-extension classification
+wire es_is_mul = es_is_mext && !es_mext_op[2];
+wire es_is_div = es_is_mext &&  es_mext_op[2];
+
+assign es_ready_go      = !(es_is_div && !div_done) && !(es_is_mul && !mul_done_r);
 assign es_allowin       = !es_valid || es_ready_go && ms_allowin;
 assign es_to_ms_valid   = es_valid && es_ready_go && !ws_mret && !ws_ex;
 always @(posedge clk) begin
@@ -214,7 +226,106 @@ assign es_alu_rs2      =  es_rs2_is_imm   ? {{20{es_imm[11]}}, es_imm[11:0]} :
                           es_rs2_is_zero  ? 32'b0    :
                           es_rs2_value;
 
-assign es_exe_result    = es_csr_op ? es_csr_rdata   : 
+//-------------------------------------------------------------
+// M-extension: Multiplier (3-cycle: input-reg + DSP48*PREG + select)
+//-------------------------------------------------------------
+wire [32:0] mul_a_comb = (es_mext_op == 3'h3) ? {1'b0, es_rs1_value}
+                                               : {es_rs1_value[31], es_rs1_value};
+wire [32:0] mul_b_comb = (es_mext_op == 3'h3 || es_mext_op == 3'h2)
+                        ? {1'b0, es_rs2_value}
+                        : {es_rs2_value[31], es_rs2_value};
+
+reg signed [32:0] mul_a_r, mul_b_r;
+reg        [63:0] mul_prod_r;
+reg               mul_is_low_r, mul_is_low_r2;
+reg  [1:0]        mul_stage;
+
+wire signed [65:0] mul_prod_p = mul_a_r * mul_b_r;
+
+always @(posedge clk) begin
+    if (reset || ws_ex || ws_mret) begin
+        mul_stage <= 0;
+    end else if (mul_stage == 0 && es_valid && es_is_mul) begin
+        mul_a_r      <= $signed(mul_a_comb);
+        mul_b_r      <= $signed(mul_b_comb);
+        mul_is_low_r <= (es_mext_op == 3'h0);
+        mul_stage    <= 1;
+    end else if (mul_stage == 1) begin
+        mul_prod_r    <= mul_prod_p[63:0];
+        mul_is_low_r2 <= mul_is_low_r;
+        mul_stage     <= 2;
+    end else if (mul_stage == 2 && ms_allowin) begin
+        mul_stage <= 0;
+    end
+end
+
+assign mul_done_r = (mul_stage == 2);
+wire [31:0] mul_result = mul_is_low_r2 ? mul_prod_r[31:0] : mul_prod_r[63:32];
+
+//-------------------------------------------------------------
+// M-extension: Divider (33 cycles iterative restoring)
+//-------------------------------------------------------------
+reg  [5:0]  div_cnt;
+reg  [32:0] div_rem;
+reg  [31:0] div_quot;
+reg  [31:0] div_dsor;
+reg  [31:0] div_dvnd;
+reg         div_q_neg;
+reg         div_r_neg;
+reg         div_by_zero;
+reg         div_overflow;
+
+assign div_done = (div_cnt == 6'd33);
+wire div_start = es_valid && es_is_div && (div_cnt == 0);
+
+wire [31:0] abs_rs1 = (es_rs1_value[31] && !es_mext_op[0]) ? (~es_rs1_value + 1) : es_rs1_value;
+wire [31:0] abs_rs2 = (es_rs2_value[31] && !es_mext_op[0]) ? (~es_rs2_value + 1) : es_rs2_value;
+
+wire [32:0] div_shifted = {div_rem[31:0], div_dvnd[31]};
+wire [32:0] div_trial   = div_shifted - {1'b0, div_dsor};
+
+always @(posedge clk) begin
+    if (reset || ws_ex || ws_mret) begin
+        div_cnt <= 0;
+    end else if (div_start) begin
+        div_cnt <= 1;
+        div_by_zero  <= (es_rs2_value == 32'd0);
+        div_overflow <= !es_mext_op[0] && (es_rs1_value == 32'h80000000) && (es_rs2_value == 32'hFFFFFFFF);
+        div_dsor     <= abs_rs2;
+        div_dvnd     <= abs_rs1;
+        div_rem      <= 33'd0;
+        div_quot     <= 32'd0;
+        div_q_neg    <= !es_mext_op[0] && (es_rs1_value[31] ^ es_rs2_value[31]);
+        div_r_neg    <= !es_mext_op[0] && es_rs1_value[31];
+    end else if (div_cnt >= 1 && div_cnt <= 32) begin
+        div_cnt <= div_cnt + 1;
+        if (!div_by_zero && !div_overflow) begin
+            if (!div_trial[32]) begin
+                div_rem  <= div_trial;
+                div_quot <= {div_quot[30:0], 1'b1};
+            end else begin
+                div_rem  <= div_shifted;
+                div_quot <= {div_quot[30:0], 1'b0};
+            end
+            div_dvnd <= {div_dvnd[30:0], 1'b0};
+        end
+    end else if (div_done && ms_allowin) begin
+        div_cnt <= 0;
+    end
+end
+
+wire [31:0] div_quot_final = div_by_zero  ? 32'hFFFFFFFF :
+                             div_overflow ? 32'h80000000 :
+                             div_q_neg    ? (~div_quot + 1) : div_quot;
+wire [31:0] div_rem_final  = div_by_zero  ? es_rs1_value :
+                             div_overflow ? 32'd0 :
+                             div_r_neg    ? (~div_rem[31:0] + 1) : div_rem[31:0];
+wire [31:0] div_result     = es_mext_op[1] ? div_rem_final : div_quot_final;
+
+wire [31:0] mext_result = es_is_mul ? mul_result : div_result;
+
+assign es_exe_result    = es_is_mext ? mext_result   :
+                          es_csr_op  ? es_csr_rdata  : 
                           es_inst_jl ? es_pc + 32'd4 :
                           es_alu_result;
 assign es_mem_addr      = es_rs1_value + {{20{es_imm[11]}}, es_imm};
@@ -236,13 +347,16 @@ wire    [ 3: 0]     es_fwd_valid       ;
 wire    [ 4: 0]     es_rf_dest         ;
 wire    [31: 0]     es_rf_data         ;
 wire                es_blk_valid       ;
+wire es_mext_busy = es_is_mext && !es_ready_go;
 
-assign es_fwd_valid     = {4{ es_valid && es_gpr_we && !es_res_from_mem }}; // 1:åé?ææ? 0:åé?æ æ?
+assign es_fwd_valid     = {4{ es_valid && es_gpr_we && !es_res_from_mem && !es_mext_busy }};
 assign es_rf_dest       = es_dest;
 assign es_rf_data       = es_exe_result;
-assign es_blk_valid     = es_valid && es_res_from_mem; // 1:é»å¡ 0:ä¸é»å¡?
+assign es_blk_valid     = es_valid && (es_res_from_mem || es_mext_busy);
 
 assign es_fwd_blk_bus = {
+    es_valid && es_csr_we && !ws_ex && !ws_mret, // 54:54
+    es_csr_addr,                                 // 53:42
     es_fwd_valid,   // 41:38
     es_rf_dest,     // 37:33
     es_rf_data,     // 32:1
@@ -255,7 +369,7 @@ assign es_fwd_blk_bus = {
 wire                  es_inst_jalr;
 assign es_inst_jalr    = es_inst_jl && !es_inst_jal;
 
-// Branch comparison — back in EXE (DS compare removed to avoid DRAM->fwd->compare path)
+// Branch comparison
 wire beq_judge  = (es_rs1_value == es_rs2_value);
 wire blt_judge  = ($signed(es_rs1_value) < $signed(es_rs2_value));
 wire bltu_judge = (es_rs1_value < es_rs2_value);
@@ -326,20 +440,17 @@ assign loop_upd_is_backward = es_is_branch & (es_br_b_target < es_pc);
 //-------------------------------------------------------------
 // exception
 //-------------------------------------------------------------
-wire                  es_w_addr_error    ;//lw and sw
-wire                  es_h_addr_error    ;//lh and lhu and sh
+wire                  es_w_addr_error    ;
+wire                  es_h_addr_error    ;
 assign es_w_addr_error  = (es_res_from_mem || es_mem_we) &&
                           (es_mem_addr[1:0] != 2'b0) && 
                           (es_inst_lw || es_inst_sw);
 assign es_h_addr_error  = (es_res_from_mem || es_mem_we) &&
                           (es_mem_addr[0] != 1'b0) && 
                           (es_inst_lh || es_inst_sh);
-// wire                  es_ex              ;
-// wire    [  31: 0]     es_excode          ;
-// wire    [  31: 0]     es_epc             ;
 
 assign es_ex = (es_w_addr_error || es_h_addr_error || ds_ex) && es_valid;
-assign es_excode = (es_w_addr_error || es_h_addr_error) ? `EX_LAM : ds_excode;
+assign es_excode = (es_w_addr_error || es_h_addr_error) ? (es_mem_we ? `EX_SAM : `EX_LAM) : ds_excode;
 assign es_epc           = ds_epc;
 
 //-------------------------------------------------------------
@@ -349,20 +460,14 @@ wire [1:0] es_access_size;  // 00:1B, 01:2B, 10:4B
 assign es_access_size = (es_inst_sb || es_inst_lb || es_inst_lbu) ? 2'b00 :
                         (es_inst_sh || es_inst_lh || es_inst_lhu) ? 2'b01 :
                         (es_inst_sw || es_inst_lw)                ? 2'b10 :
-                                                                    2'b10; // Default case
+                                                                    2'b10;
 
 wire    [   1: 0]     es_st_addr         ;
-wire    [  15: 0]     es_mem_dest        ; // ä¿®æ¹ä½æ°
 
-//assign es_mem_dest      = es_alu_result[15:2]; //ä¿®æ¹
-assign es_st_addr       = es_mem_addr[1:0]; //åç§»
+assign es_st_addr       = es_mem_addr[1:0];
 
-// å°åå¼å¸¸æ£?æµ?
-wire addr_misalign      = (es_inst_sh && es_st_addr[0]) |
-                     (es_inst_sw && (es_st_addr != 2'b00));
-
-// wenå«ä¹ä¸æ¨¡çæåºå¥ï¼ä¿®æ?
-assign data_sram_wen     = es_valid && es_mem_we;
+// wenå«ä¹ä¸æ¨¡çæåºå¥
+assign data_sram_wen     = es_valid && es_mem_we && !es_ex && !ws_ex && !ws_mret;
 assign data_sram_addr    = es_mem_addr;
 assign data_sram_wstrb   = (es_access_size == 2'b10) ? 4'b1111 :
                            (es_access_size == 2'b01) ? (es_st_addr[1] ? 4'b1100 : 4'b0011) :
@@ -377,14 +482,5 @@ assign data_sram_wdata   = (es_access_size == 2'b10) ? es_rs2_value :
                            (es_st_addr == 2'b01)     ? {16'b0, es_rs2_value[7:0], 8'b0} :
                            (es_st_addr == 2'b10)     ? {8'b0, es_rs2_value[7:0], 16'b0} :
                                                         {es_rs2_value[7:0], 24'b0};
-
-
-// for debug
-/*always @(posedge clk) begin
-    if (es_valid) begin
-        $display("[INFO] alu_res is %x", es_alu_result);
-        $display("[INFO] read at %x", data_sram_addr);
-    end
-end*/
 
 endmodule

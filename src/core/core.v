@@ -7,12 +7,12 @@
 
     `define PS_TO_FS_BUS_WD     97      //modify  
     `define FS_TO_DS_BUS_WD     163  //+33: ras_predicted(1) + ras_target(32)
-    `define DS_TO_ES_BUS_WD     417  //+33: ras_predicted(1) + ras_target(32)
-    `define ES_TO_MS_BUS_WD     221
-    `define MS_TO_WS_BUS_WD     257  
+    `define DS_TO_ES_BUS_WD     422  // +1 csr_we
+    `define ES_TO_MS_BUS_WD     222  // +1 csr_we
+    `define MS_TO_WS_BUS_WD     258  // +1 csr_we
     `define WS_TO_RF_BUS_WD     41
-    `define ES_FWD_BLK_BUS_WD   42
-    `define MS_FWD_BLK_BUS_WD   42      //modify: +1 for ms_blk_valid
+    `define ES_FWD_BLK_BUS_WD   55      // +13 for pending CSR write {valid, addr}
+    `define MS_FWD_BLK_BUS_WD   55      // +13 for pending CSR write {valid, addr}
 
     `define EX_IAM              32'h00 // Instruction address misaligned
     `define EX_IAF              32'h01 // Instruction access fault
@@ -30,6 +30,6 @@
     `define EX_LPF              32'h0D // Loade page fault
     `define EX_SPF              32'h0F // Store/AMO page fault
 
-    `define EX_ENTRY            32'h_bfc00380
+    `define EX_ENTRY            32'hbfc0_0380
 
 `endif

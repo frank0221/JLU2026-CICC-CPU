@@ -32,6 +32,7 @@ wire                  ws_inst_lhu        ;
 wire                  ws_inst_lb         ;
 wire                  ws_inst_lbu        ;
 wire                  ws_csr_op          ;
+wire                  ws_csr_we          ;
 wire    [   3: 0]     ws_gpr_strb        ;
 wire    [   4: 0]     ws_dest            ;
 wire    [  11: 0]     ws_csr_addr        ;
@@ -63,6 +64,7 @@ assign {
     ms_to_ws_ex ,                                                   //119:119
     ms_to_ws_mret,                                                  //118:118
     ws_csr_op   ,                                                   //117:117
+    ws_csr_we   ,
     ws_csr_addr ,                                                   //116:105
     ws_csr_wdata,                                                   //104:73
     ws_gpr_strb ,                                                   //72:69
@@ -79,8 +81,15 @@ wire    [  31: 0]     rf_wdata           ;
 //ws reg
 reg                   ws_valid           ;
 wire                  ws_ready_go        ;
+wire                  ws_ex_commit       ;
+wire                  ws_mret_commit     ;
+wire                  ws_csr_commit      ;
 
-assign rf_we            = ws_gpr_strb & {4{ws_valid}};
+assign ws_ex_commit     = ms_to_ws_ex && ws_valid;
+assign ws_mret_commit   = ms_to_ws_mret && ws_valid;
+assign ws_csr_commit    = ws_csr_we && ws_valid && !ws_ex_commit && !ws_mret_commit;
+
+assign rf_we            = ws_gpr_strb & {4{ws_valid && !ws_ex_commit}};
 assign rf_waddr         = ws_dest;
 assign rf_wdata         = ws_result_final;
 
@@ -127,8 +136,8 @@ end
 //-------------------------------------------------------------
 // csr
 //-------------------------------------------------------------
-assign ws_ex            = ms_to_ws_ex && ws_valid;
-assign ws_mret          = ms_to_ws_mret && ws_valid;
+assign ws_ex            = ws_ex_commit;
+assign ws_mret          = ws_mret_commit;
 
 assign ws_to_csr_bus = {
     ws_einst,                                                       //144:113
@@ -138,9 +147,9 @@ assign ws_to_csr_bus = {
     ws_excode,                                                      //78:47
     ws_ex,                                                          //46:46
     ws_mret,                                                        //45:45
-    ws_csr_wdata,                                                   //44:2
+    ws_csr_wdata,                                                   //44:13
     ws_csr_addr ,                                                   //12:1
-    ws_csr_op                                                       //0:0
+    ws_csr_commit                                                   //0:0
 }
 ;
 

@@ -30,3 +30,12 @@ ip/**/*.v
 
 # Bitstream files
 ../prj/bitstream/
+
+# Vivado/XSim local analysis outputs
+xsim.dir/
+xvlog.log
+xvlog.pb
+
+# Local simulation toolchain and generated Verilator build products
+tools/
+sim/verilator/obj_dir/

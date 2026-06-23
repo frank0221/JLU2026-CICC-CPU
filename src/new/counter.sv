@@ -44,6 +44,16 @@ module counter(
     logic [31:0] cnt_ms_gray;
     logic cnt_enable_cnt_d1, cnt_enable_cnt_d2;
     logic [31:0] cnt_gray_cpu_d1, cnt_gray_cpu_d2;
+`ifdef VERILATOR
+    integer cnt_1ms_limit;
+    initial begin
+        if (!$value$plusargs("counter-div=%d", cnt_1ms_limit)) begin
+            cnt_1ms_limit = 49999;
+        end
+    end
+`else
+    localparam int cnt_1ms_limit = 49999;
+`endif
 
     // CPU->counter CDC: synchronize level control into cnt_clk domain.
     always_ff @(posedge cnt_clk) begin
@@ -60,7 +70,7 @@ module counter(
         if (rst) begin
             cnt_1ms <= 0;
         end else if (cnt_enable_cnt_d2) begin
-            if (cnt_1ms == 49999) begin
+            if (cnt_1ms == cnt_1ms_limit[15:0]) begin
                 cnt_1ms <= 0;
             end else begin
                 cnt_1ms <= cnt_1ms + 1;
@@ -73,7 +83,7 @@ module counter(
     always_ff @(posedge cnt_clk) begin
         if (rst) begin
             cnt_ms_bin <= 0;
-        end else if (cnt_enable_cnt_d2 && cnt_1ms == 49999) begin
+        end else if (cnt_enable_cnt_d2 && cnt_1ms == cnt_1ms_limit[15:0]) begin
             cnt_ms_bin <= cnt_ms_bin + 1;
         end else begin
             cnt_ms_bin <= cnt_ms_bin;

@@ -25,7 +25,8 @@ module id_stage(
     // forword & block from ms
     input      [`MS_FWD_BLK_BUS_WD -1:0]     ms_fwd_blk_bus      ,
     //to rf: for write back
-    input      [`WS_TO_RF_BUS_WD -1:0]       ws_to_rf_bus        
+    input      [`WS_TO_RF_BUS_WD -1:0]       ws_to_rf_bus        ,
+    input      [`WS_TO_CSR_BUS_WD -1:0]      ws_to_csr_bus
                 );
 //-------------------------------------------------------------
 // pipeline
@@ -43,8 +44,17 @@ wire                  ds_ex              ;
 
 wire    [  31: 0]     csr_wdata          ;
 wire                  csr_op             ;
+wire                  csr_we             ;
 
 wire                  inst_jl            ;
+wire                  inst_jal           ;
+wire                  inst_jalr          ;
+wire                  inst_beq           ;
+wire                  inst_bne           ;
+wire                  inst_blt           ;
+wire                  inst_bltu          ;
+wire                  inst_bge           ;
+wire                  inst_bgeu          ;
 wire                  inst_ebreak        ;
 wire                  inst_ecall         ;
 wire                  inst_mret          ;
@@ -81,6 +91,9 @@ wire                 fw_or_bw       ;
 wire                 predict_taken  ;
 wire                 ds_ras_predicted;
 wire    [31:0]       ds_ras_target  ;
+wire                 is_mext        ;
+wire    [ 2:0]       mext_op        ;
+wire    [31:0]       br_b_target    ;
 assign {
     ds_ras_predicted,                                               //162
     ds_ras_target,                                                  //161:130
@@ -92,8 +105,10 @@ assign {
     ds_pc
 }               = fs_to_ds_bus_r;
 
-// to es — expanded for branch-in-EXE + prediction + RAS
+// to es — expanded for branch-in-EXE + prediction + RAS + M-ext
 assign ds_to_es_bus                 = {
+    is_mext      ,                                                  //420 (M-extension flag)
+    mext_op      ,                                                  //419:417 (M-ext funct3)
     ds_ras_predicted,                                               //416 (RAS prediction)
     ds_ras_target,                                                  //415:384 (RAS target, 32 bits)
     fw_or_bw     ,                                                  //383:383 (branch prediction)
@@ -116,6 +131,7 @@ assign ds_to_es_bus                 = {
     csr_addr     ,                                                  //242:231
     csr_rdata    ,                                                  //230:199
     csr_wdata    ,                                                  //198:167
+    csr_we       ,
     inst_lw      ,                                                  //166:166
     inst_lh      ,                                                  //165:165
     inst_lhu     ,                                                  //164:164
@@ -154,6 +170,14 @@ wire                  use_rs2            ;
 wire    [   4: 0]     rs1                ;
 wire    [   4: 0]     rs2                ;
 wire    [   4: 0]     es_rf_dest         ;
+wire    [   4: 0]     ms_rf_dest         ;
+wire                  ms_blk_valid       ;
+wire                  es_csr_pending     ;
+wire                  ms_csr_pending     ;
+wire                  ws_csr_pending     ;
+wire    [  11: 0]     es_csr_pending_addr;
+wire    [  11: 0]     ms_csr_pending_addr;
+wire    [  11: 0]     ws_csr_pending_addr;
 
 // Fine-grained hazard: only stall when instruction actually uses the register
 wire es_hazard_rs1 = use_rs1 && (rs1 != 5'b0) && (rs1 == es_rf_dest);
@@ -162,7 +186,12 @@ wire ms_hazard_rs1 = use_rs1 && (rs1 != 5'b0) && (rs1 == ms_rf_dest);
 wire ms_hazard_rs2 = use_rs2 && (rs2 != 5'b0) && (rs2 == ms_rf_dest);
 
 assign ds_ready_go      = !(es_blk_valid && (es_hazard_rs1 || es_hazard_rs2))
-                         && !(ms_blk_valid && (ms_hazard_rs1 || ms_hazard_rs2));
+                         && !(ms_blk_valid && (ms_hazard_rs1 || ms_hazard_rs2))
+                         && !(csr_op && ((es_csr_pending && es_csr_pending_addr == csr_addr) ||
+                                         (ms_csr_pending && ms_csr_pending_addr == csr_addr) ||
+                                         (ws_csr_pending && ws_csr_pending_addr == csr_addr)))
+                         && !((inst_ecall || inst_ebreak || inst_mret) &&
+                              (es_csr_pending || ms_csr_pending || ws_csr_pending));
 assign ds_allowin       = !ds_valid || ds_ready_go && es_allowin;
 assign ds_to_es_valid   = ds_valid && ds_ready_go && !ws_mret && !ws_ex && !es_br_taken;
 always @(posedge clk) begin
@@ -223,7 +252,7 @@ assign zimm             = ds_inst[19:15];
 
 // Pre-compute branch target in DS to remove adder from EXE critical path
 wire [31:0] br_b_offset = {{19{imm_b[11]}}, imm_b, 1'b0};
-wire [31:0] br_b_target = ds_pc + br_b_offset;
+assign br_b_target = ds_pc + br_b_offset;
 
 // arithmetic inst
 wire                  inst_add           ;
@@ -251,16 +280,6 @@ wire                  inst_sra           ;
 wire                  inst_srai          ;
 wire                  inst_auipc         ;
 wire                  inst_lui           ;
-
-// branch & jump inst
-wire                  inst_jal           ;
-wire                  inst_jalr          ;
-wire                  inst_beq           ;
-wire                  inst_bne           ;
-wire                  inst_blt           ;
-wire                  inst_bltu          ;
-wire                  inst_bge           ;
-wire                  inst_bgeu          ;
 
 // memory inst
 // wire                  inst_lw            ;
@@ -339,6 +358,19 @@ assign inst_srai        = opcode_d[7'h13] & funct3_d[3'h5] & funct7_d[7'h20];
 assign inst_auipc       = opcode_d[7'h17];
 assign inst_lui        = opcode_d[7'h37];
 
+// M-extension instructions (all R-type: opcode=0x33, funct7=0x01)
+wire inst_mul    = opcode_d[7'h33] & funct3_d[3'h0] & funct7_d[7'h01];
+wire inst_mulh   = opcode_d[7'h33] & funct3_d[3'h1] & funct7_d[7'h01];
+wire inst_mulhsu = opcode_d[7'h33] & funct3_d[3'h2] & funct7_d[7'h01];
+wire inst_mulhu  = opcode_d[7'h33] & funct3_d[3'h3] & funct7_d[7'h01];
+wire inst_div    = opcode_d[7'h33] & funct3_d[3'h4] & funct7_d[7'h01];
+wire inst_divu   = opcode_d[7'h33] & funct3_d[3'h5] & funct7_d[7'h01];
+wire inst_rem    = opcode_d[7'h33] & funct3_d[3'h6] & funct7_d[7'h01];
+wire inst_remu   = opcode_d[7'h33] & funct3_d[3'h7] & funct7_d[7'h01];
+assign is_mext     = inst_mul | inst_mulh | inst_mulhsu | inst_mulhu |
+                     inst_div | inst_divu | inst_rem | inst_remu;
+assign mext_op = funct3; // reuse funct3 directly
+
 // branch & jump inst
 assign inst_jal         = opcode_d[7'h6f];
 assign inst_jalr        = opcode_d[7'h67] & funct3_d[3'h0];
@@ -368,8 +400,8 @@ assign inst_csrrsi      = opcode_d[7'h73] & funct3_d[3'h6];
 assign inst_csrrci      = opcode_d[7'h73] & funct3_d[3'h7];
 
 // fence inst
-//assign inst_fence = ;   TODO
-assign inst_fence_i     = (ds_inst == 32'h0000000f);
+assign inst_fence       = opcode_d[7'h0f] & funct3_d[3'h0];
+assign inst_fence_i     = opcode_d[7'h0f] & funct3_d[3'h1];
 
 // other inst
 assign inst_ecall       = (ds_inst == 32'h00000073);
@@ -389,7 +421,7 @@ assign use_rs1          = ~(inst_jal | inst_lui | inst_auipc | inst_fence_i | in
 assign use_rs2          = inst_add | inst_sub | inst_slt | inst_sltu | inst_and | inst_or |
                           inst_xor | inst_sll | inst_srl | inst_sra | inst_sb | inst_sh |
                           inst_sw | inst_beq | inst_bne | inst_blt | inst_bge | inst_bltu |
-                          inst_bgeu;
+                          inst_bgeu | is_mext;
 assign rs1_is_4         = inst_jal | inst_jalr;
 assign rs1_is_imm_u     = inst_lui | inst_auipc;
 assign rs2_is_imm       = inst_addi | inst_slti | inst_sltiu | inst_andi | inst_ori | inst_xori |
@@ -399,10 +431,16 @@ assign rs2_is_zero      = inst_lui;
 assign rs2_is_shamt     = inst_slli | inst_srli | inst_srai;
 assign rs2_is_pc        = inst_auipc | inst_jal | inst_jalr;
 assign res_from_mem     = inst_lw | inst_lh | inst_lhu | inst_lb | inst_lbu;
-assign gpr_we           = ~inst_beq & ~inst_bne & ~inst_blt & ~inst_bltu & ~inst_bge & ~inst_bgeu &
-                          ~inst_sw & ~inst_sh & ~inst_sb;
+assign gpr_we           = ~(inst_beq | inst_bne | inst_blt | inst_bltu | inst_bge | inst_bgeu |
+                            inst_sw  | inst_sh  | inst_sb  | inst_ecall | inst_ebreak |
+                            inst_mret | inst_wfi | inst_fence | inst_fence_i);
 assign mem_we           = inst_sw | inst_sh | inst_sb;
 assign csr_op           = inst_csrrw | inst_csrrs | inst_csrrc | inst_csrrwi | inst_csrrsi | inst_csrrci;
+assign csr_we           = inst_csrrw | inst_csrrwi |
+                          (inst_csrrs  && (rs1  != 5'b0)) |
+                          (inst_csrrc  && (rs1  != 5'b0)) |
+                          (inst_csrrsi && (zimm != 5'b0)) |
+                          (inst_csrrci && (zimm != 5'b0));
 assign imm              = ({12{inst_i_type}} & imm_i) |
                           ({12{inst_s_type}} & imm_s) |
                           ({12{inst_b_type}} & imm_b);
@@ -428,6 +466,8 @@ wire    [  31: 0]     es_rf_data         ;
 // wire                  es_blk_valid       ;
 
 assign {
+    es_csr_pending,       // 54:54
+    es_csr_pending_addr,  // 53:42
     es_fwd_valid,   // 41:38
     es_rf_dest,     // 37:33
     es_rf_data,     // 32:1
@@ -435,10 +475,10 @@ assign {
 } = es_fwd_blk_bus;
 
 wire    [ 3: 0]     ms_fwd_valid       ;
-wire    [ 4: 0]     ms_rf_dest         ;
 wire    [31: 0]     ms_rf_data         ;
-wire                ms_blk_valid       ;
 assign {
+    ms_csr_pending,       // 54:54
+    ms_csr_pending_addr,  // 53:42
     ms_fwd_valid,   // 41:38
     ms_rf_dest,     // 37:33
     ms_rf_data,     // 32:1
@@ -454,6 +494,9 @@ assign {
     rf_waddr,                                                       //36:32
     rf_wdata                                                        //31:0
 }               = ws_to_rf_bus;
+
+assign ws_csr_pending      = ws_to_csr_bus[0];
+assign ws_csr_pending_addr = ws_to_csr_bus[12:1];
 
 assign rs1_value        = 
     ((es_fwd_valid == 4'b1111) && (es_rf_dest == rs1) && (rs1 != 5'b0)) ? es_rf_data :
@@ -504,24 +547,22 @@ assign csr_wdata        = inst_csrrw  ? rs1_value                  :
 // exception
 //-------------------------------------------------------------
 wire                  ileg_inst          ;
-// assign ileg_inst = ~(inst_add | inst_addi | inst_sub | inst_slt | inst_sltu |
-//                      inst_sltiu | inst_slti | inst_and | inst_andi | inst_or |
-//                      inst_ori | inst_xor | inst_xori | inst_sll | inst_slli |
-//                      inst_srl | inst_srli | inst_sra | inst_srai | inst_auipc | 
-//                      inst_lui | inst_jal | inst_jalr | inst_beq | inst_bne | 
-//                      inst_blt | inst_bltu | inst_bge | inst_bgeu | inst_lw |
-//                      inst_lh | inst_lhu | inst_lb | inst_lbu | inst_sw | inst_sh |
-//                      inst_sb | inst_csrrw | inst_csrrwi | inst_csrrs | inst_csrrsi |
-//                      inst_csrrc | inst_csrrci | inst_fence | inst_fence_i | 
-//                      inst_ecall | inst_ebreak | inst_mret | inst_wfi);
-assign ileg_inst        = 1'b0;
+assign ileg_inst = ~(inst_add | inst_addi | inst_sub | inst_slt | inst_sltu |
+                     inst_sltiu | inst_slti | inst_and | inst_andi | inst_or |
+                     inst_ori | inst_xor | inst_xori | inst_sll | inst_slli |
+                     inst_srl | inst_srli | inst_sra | inst_srai | inst_auipc |
+                     inst_lui | inst_jal | inst_jalr | inst_beq | inst_bne |
+                     inst_blt | inst_bltu | inst_bge | inst_bgeu | inst_lw |
+                     inst_lh | inst_lhu | inst_lb | inst_lbu | inst_sw | inst_sh |
+                     inst_sb | inst_csrrw | inst_csrrwi | inst_csrrs | inst_csrrsi |
+                     inst_csrrc | inst_csrrci | inst_fence | inst_fence_i |
+                     inst_ecall | inst_ebreak | inst_mret | inst_wfi | is_mext);
 
 // wire                  ds_ex              ;
 // wire    [  31: 0]     ds_excode          ;
 // wire    [  31: 0]     ds_epc             ;
 
-assign ds_ex            = (ileg_inst | inst_ecall | inst_ebreak | inst_wfi |
-                           inst_mret | fs_ex) && ds_valid;
+assign ds_ex            = (ileg_inst | inst_ecall | inst_ebreak | fs_ex) && ds_valid;
 assign ds_excode        = ileg_inst  ? `EX_IILL :
                           inst_ecall ? `EX_EMM :
                           inst_ebreak? `EX_BP :
