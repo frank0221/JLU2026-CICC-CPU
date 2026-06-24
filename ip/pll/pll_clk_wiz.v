@@ -53,8 +53,8 @@
 //  Output     Output      Phase    Duty Cycle   Pk-to-Pk     Phase
 //   Clock     Freq (MHz)  (degrees)    (%)     Jitter (ps)  Error (ps)
 //----------------------------------------------------------------------------
-// clk_out1__50.00000______0.000______50.0______141.008_____92.672
-// clk_out2__220.00000______0.000______50.0______106.083_____92.672
+// clk_out1__50.00000______0.000______50.0______129.198_____89.971
+// clk_out2__200.00000______0.000______50.0_______98.146_____89.971
 //
 //----------------------------------------------------------------------------
 // Input Clock   Freq (MHz)    Input Jitter (UI)
@@ -120,10 +120,10 @@ wire clk_in2_pll;
   #(.BANDWIDTH            ("OPTIMIZED"),
     .COMPENSATION         ("ZHOLD"),
     .STARTUP_WAIT         ("FALSE"),
-    .DIVCLK_DIVIDE        (2),
-    .CLKFBOUT_MULT        (11),
+    .DIVCLK_DIVIDE        (1),
+    .CLKFBOUT_MULT        (5),
     .CLKFBOUT_PHASE       (0.000),
-    .CLKOUT0_DIVIDE       (22),
+    .CLKOUT0_DIVIDE       (20),
     .CLKOUT0_PHASE        (0.000),
     .CLKOUT0_DUTY_CYCLE   (0.500),
     .CLKOUT1_DIVIDE       (5),

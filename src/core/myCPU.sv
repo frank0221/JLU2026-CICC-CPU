@@ -1,4 +1,5 @@
 `include "core.v"
+`include "core_csr.v"
 
 module myCPU (
     input  logic         cpu_rst,
@@ -61,12 +62,14 @@ wire                                 es_br_taken        ;
 wire                                 bht_update_en      ;
 wire [7:0]                           bht_update_idx     ;
 wire                                 bht_update_taken   ;
+wire [31:0]                          loop_upd_pc        ;
+wire                                 loop_upd_is_backward;
+wire                                 es_b_mispredict    ;
+wire [31:0]                          es_b_correct_pc    ;
 wire [31:0] pc_next;
 wire        inst_b_type;
 wire        inst_jal_fs;
 wire        inst_jalr_ras;
-wire        ds_dual_redirect;
-wire [31:0] ds_dual_redirect_pc;
 wire        pre_taken;
 wire [31:0] es_data_sram_addr;
 wire        es_data_sram_wen;
@@ -79,8 +82,11 @@ wire [3:0]  data_sram_wstrb;
 logic [31:0] data_sram_rdata;
 logic [31:0] dram_rdata;
 logic        is_dram_addr;
-logic        dram_rd_valid_r;
+logic        dram_rd_valid_r;   // 1-cycle delayed (aligned with MS)
+logic        dram_rd_valid_r2;  // 2-cycle delayed (aligned with WB, matches BRAM output register)
 logic        mmio_rd_valid_r;
+logic        mmio_rd_valid_r2;
+logic [31:0] perip_rdata_r;     // registered MMIO data (aligned with WB)
 
 localparam logic [31:0] DRAM_ADDR_START = 32'h8010_0000;
 localparam logic [13:0] DRAM_ADDR_TAG   = DRAM_ADDR_START[31:18];
@@ -93,13 +99,19 @@ assign perip_wstrb  = data_sram_wstrb;
 assign late_fwd_blk_bus = {as_fwd_blk_bus, ms_fwd_blk_bus};
 
 always_ff @(posedge clk) begin
-    dram_rd_valid_r <= is_dram_addr && ~data_sram_wen;
-    mmio_rd_valid_r <= ~is_dram_addr && ~data_sram_wen;
+    // Stage 1: EXE → MS
+    dram_rd_valid_r  <= is_dram_addr && ~data_sram_wen;
+    mmio_rd_valid_r  <= ~is_dram_addr && ~data_sram_wen;
+    // Stage 2: MS → WB (matches BRAM output register latency)
+    dram_rd_valid_r2 <= dram_rd_valid_r;
+    mmio_rd_valid_r2 <= mmio_rd_valid_r;
+    perip_rdata_r    <= perip_rdata;  // hold MMIO data for WB
 end
 
-assign data_sram_rdata = dram_rd_valid_r ? dram_rdata :
-                         mmio_rd_valid_r ? perip_rdata :
-                                           32'b0;
+// data_sram_rdata aligned with WB stage (2-cycle latency from EXE address)
+assign data_sram_rdata = dram_rd_valid_r2 ? dram_rdata :
+                         mmio_rd_valid_r2 ? perip_rdata_r :
+                                            32'b0;
 
 dram_driver dram_inst (
     .clk         (clk),
@@ -133,10 +145,9 @@ pre_if_stage pre_if_stage(
     .inst_jal_fs(inst_jal_fs),
     .new_pc(pc_next),
     .inst_jalr_ras(inst_jalr_ras),
-    .ds_dual_redirect(ds_dual_redirect),
-    .ds_dual_redirect_pc(ds_dual_redirect_pc)
-    //.flush(flush),
-    //.flush_target(flush_target)
+    // B-type mispredict combinational bypass from EXE
+    .es_b_mispredict (es_b_mispredict ),
+    .es_b_correct_pc (es_b_correct_pc )
 );
 
 
@@ -165,11 +176,15 @@ if_stage if_stage(
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
     .inst_jalr_ras(inst_jalr_ras),
-    .ds_dual_redirect(ds_dual_redirect),
     // BHT update from EXE
     .bht_update_en   (bht_update_en   ),
     .bht_update_idx  (bht_update_idx  ),
-    .bht_update_taken(bht_update_taken)
+    .bht_update_taken(bht_update_taken),
+    // Loop predictor update from EXE
+    .loop_upd_pc         (loop_upd_pc         ),
+    .loop_upd_is_backward(loop_upd_is_backward),
+    // B-type mispredict from EXE
+    .es_b_mispredict (es_b_mispredict )
 );
 wire flush;
 wire [31:0] flush_target;
@@ -201,7 +216,8 @@ id_stage id_stage(
     .es_fwd_blk_bus (es_fwd_blk_bus ),
     .late_fwd_blk_bus(late_fwd_blk_bus),
     //to rf: for write back
-    .ws_to_rf_bus   (ws_to_rf_bus   )
+    .ws_to_rf_bus   (ws_to_rf_bus   ),
+    .ws_to_csr_bus  (ws_to_csr_bus  )
 );
 // EXE stage
 exe_stage exe_stage(
@@ -229,6 +245,11 @@ exe_stage exe_stage(
     .bht_update_en   (bht_update_en   ),
     .bht_update_idx  (bht_update_idx  ),
     .bht_update_taken(bht_update_taken),
+    .loop_upd_pc         (loop_upd_pc         ),
+    .loop_upd_is_backward(loop_upd_is_backward),
+    // B-type mispredict combinational bypass
+    .es_b_mispredict  (es_b_mispredict ),
+    .es_b_correct_pc  (es_b_correct_pc ),
     // data sram interface
     .data_sram_wen   (es_data_sram_wen   ),
     .data_sram_wstrb (es_data_sram_wstrb ),
@@ -293,13 +314,19 @@ wb_stage wb_stage(
     //to rf: for write back
     .ws_to_rf_bus   (ws_to_rf_bus   ),
     //to csr
-    .ws_to_csr_bus  (ws_to_csr_bus  )
-    //trace debug interface
-    //.debug_wb_have_inst(debug_wb_have_inst),
-    //.debug_wb_pc      (debug_wb_pc      ),
-    //.debug_wb_rf_ena  (debug_wb_ena   ),
-    //.debug_wb_rf_wnum (debug_wb_reg ),
-    //.debug_wb_rf_wdata(debug_wb_value)
+    .ws_to_csr_bus  (ws_to_csr_bus  ),
+    // Direct DRAM data (with BRAM output register, arrives at WB)
+    .data_sram_rdata(data_sram_rdata)
 );    
+
+csr_file csr_file(
+    .clk            (clk            ),
+    .reset          (reset          ),
+    .csr_raddr      (csr_raddr      ),
+    .csr_rdata      (csr_rdata      ),
+    .csr_mtvec      (csr_mtvec      ),
+    .csr_mepc       (csr_mepc       ),
+    .ws_to_csr_bus  (ws_to_csr_bus  )
+);
     
    endmodule

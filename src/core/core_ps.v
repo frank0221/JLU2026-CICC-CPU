@@ -16,19 +16,15 @@ module pre_if_stage(                                                // instructi
     input      [  31: 0]     csr_mtvec           ,
     input      [  31: 0]     csr_mepc            ,
     // IROM interface
-    // output                   inst_sram_en        ,
-    // output     [   3: 0]     inst_sram_wen       ,
-    // output     [  31: 0]     inst_sram_wdata     
     output     [  31: 0]     inst_sram_addr      ,
-    output     [  31: 0]     inst_sram_addr_b    ,
+    // Combinational redirect from FS (zero penalty)
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
+    input      [  31: 0]     new_pc              ,
     input                    inst_jalr_ras       ,
-    input                    ds_dual_redirect    ,
-    input      [  31: 0]     ds_dual_redirect_pc ,
-    input      [  31: 0]     new_pc              
-    //input                    flush               ,
-    //input      [ 31: 0]      flush_target      
+    // B-type mispredict combinational bypass from EXE (2-cycle penalty)
+    input                    es_b_mispredict     ,
+    input      [  31: 0]     es_b_correct_pc     
     );
 
 //-------------------------------------------------------------
@@ -80,33 +76,37 @@ assign {
     br_target
 } = br_bus;
 
+// Register EXE redirect to break EXE_compare → IROM critical path
+// Cost: mispredict penalty 3 → 4 cycles (rare, ~5% of branches)
+reg                   redirect_valid     ;
+reg     [  31: 0]     redirect_target    ;
+
 always @(posedge clk) begin
     if (reset || ws_ex || ws_mret) begin
         redirect_valid <= 1'b0;
-    end else if (br_taken || ds_dual_redirect) begin
+    end else if (br_taken) begin
         redirect_valid  <= 1'b1;
-        redirect_target <= ds_dual_redirect ? ds_dual_redirect_pc : br_target;
+        redirect_target <= br_target;
     end else if (fs_allowin) begin
         redirect_valid <= 1'b0;
     end
 end
 
-// Branch prediction restored — FS predicts backward branches as taken
-wire new_pc_judge;
-assign new_pc_judge = inst_b_type | inst_jal_fs | inst_jalr_ras;
+// Combinational redirect from FS (zero penalty JAL & predicted branch)
+wire new_pc_judge = inst_b_type | inst_jal_fs | inst_jalr_ras;
+
+// Priority: exception > JALR(registered) > B-type mispredict(combinational) > FS prediction > seq
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           redirect_valid            ? redirect_target :
-                          (new_pc_judge)            ? new_pc    :
+                          es_b_mispredict           ? es_b_correct_pc :
+                          new_pc_judge              ? new_pc    :
                           seq_pc;
 
 //-------------------------------------------------------------
 // exception
 //-------------------------------------------------------------
 wire                  ps_addr_error      ;
-// wire                  ps_ex              ;
-// wire    [  31: 0]     ps_epc             ;
-// wire    [  31: 0]     ps_excode          ;
 
 assign ps_addr_error    = (ps_pc[1:0] != 2'b00);
 assign ps_ex            = ps_addr_error && ps_valid;

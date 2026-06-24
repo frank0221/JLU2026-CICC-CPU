@@ -5,16 +5,14 @@
     `define BR_BUS_WD           33
     `define WS_TO_CSR_BUS_WD    145  
 
-    `define PS_TO_FS_BUS_WD     97
-    `define FS_TO_DS_BUS_WD     196  // 130 + 33 RAS + 33 dual (valid+inst_B)
-    `define DS_TO_ES_BUS_WD     486  // 372 + 33 RAS + 81 Slot B (valid+alu_op+src1+src2+dest+we)
-    `define ES_TO_MS_BUS_WD     260  // 221 + 39 Slot B (valid+we+dest+result)
-    `define MS_TO_WS_BUS_WD     296  // 257 + 39 Slot B passthrough
-    `define WS_TO_RF_BUS_WD     82   // 41 + 41 Slot B writeback
-    `define ES_FWD_BLK_BUS_WD   84   // 42 + 42 Slot B forward
-    `define AS_FWD_BLK_BUS_WD   84
-    `define MS_FWD_BLK_BUS_WD   84
-    `define LATE_FWD_BLK_BUS_WD 168  // 84 + 84
+    `define PS_TO_FS_BUS_WD     97      //modify  
+    `define FS_TO_DS_BUS_WD     163  //+33: ras_predicted(1) + ras_target(32)
+    `define DS_TO_ES_BUS_WD     421  // +1 csr_we
+    `define ES_TO_MS_BUS_WD     222  // +1 csr_we
+    `define MS_TO_WS_BUS_WD     259  // +1 csr_we
+    `define WS_TO_RF_BUS_WD     41
+    `define ES_FWD_BLK_BUS_WD   55      // +13 for pending CSR write {valid, addr}
+    `define MS_FWD_BLK_BUS_WD   55      // +13 for pending CSR write {valid, addr}
 
     `define EX_IAM              32'h00 // Instruction address misaligned
     `define EX_IAF              32'h01 // Instruction access fault
@@ -32,6 +30,6 @@
     `define EX_LPF              32'h0D // Loade page fault
     `define EX_SPF              32'h0F // Store/AMO page fault
 
-    `define EX_ENTRY            32'h_bfc00380
+    `define EX_ENTRY            32'hbfc0_0380
 
 `endif
