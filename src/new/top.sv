@@ -51,7 +51,7 @@ module top(
     );
 
     uart #(
-        .CLK_FREQ(250000000),
+        .CLK_FREQ(200000000),
         .BAUD_RATE(9600)
     ) uart_inst(
         .clk(cpu_clk),

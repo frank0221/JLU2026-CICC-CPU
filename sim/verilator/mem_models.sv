@@ -48,11 +48,15 @@ module DRAM_BRAM(
         end
     end
 
+    logic [31:0] douta_r;
     always_ff @(posedge clka) begin
-        douta <= mem[addra];
+        douta_r <= mem[addra];
         if (wea[0]) mem[addra][ 7: 0] <= dina[ 7: 0];
         if (wea[1]) mem[addra][15: 8] <= dina[15: 8];
         if (wea[2]) mem[addra][23:16] <= dina[23:16];
         if (wea[3]) mem[addra][31:24] <= dina[31:24];
+    end
+    always_ff @(posedge clka) begin
+        douta <= douta_r;
     end
 endmodule

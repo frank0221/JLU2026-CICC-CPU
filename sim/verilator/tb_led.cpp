@@ -168,15 +168,13 @@ int main(int argc, char **argv) {
     for (uint64_t cycle = 0; cycle < max_cycles && !Verilated::gotFinish(); ++cycle) {
         top.w_clk_rst = (cycle < 20) ? 1 : 0;
 
+        // w_clk_50Mhz (50MHz) is 1/4 of w_cpu_clk (200MHz) frequency.
+        // It stays low for 2 CPU cycles, and high for 2 CPU cycles.
+        top.w_clk_50Mhz = (cycle % 4 < 2) ? 0 : 1;
+
         top.w_cpu_clk = 0;
-        for (uint64_t tick = 0; tick < cnt_ticks_per_cycle; ++tick) {
-            top.w_clk_50Mhz = 0;
-            top.eval();
-            ++main_time;
-            top.w_clk_50Mhz = 1;
-            top.eval();
-            ++main_time;
-        }
+        top.eval();
+        ++main_time;
 
         top.w_cpu_clk = 1;
         top.eval();
