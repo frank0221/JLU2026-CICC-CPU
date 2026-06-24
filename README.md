@@ -1,117 +1,129 @@
 # JLU2026-CICC-CPU
 
-吉林大学 2026 CICC RISC-V CPU 竞赛项目。
+吉林大学 2026 CICC (全国大学生集成电路创新创业大赛) RISC-V CPU 竞赛项目。
+目前项目处于**分赛区决赛准备阶段**，已成功融合高性能微架构优化、M 扩展（乘除法器）、CSR 与异常陷入机制。
 
-## 项目概览
+---
 
-本项目实现了一个基于 `RV32I` 指令集的五级流水 CPU，运行在 Xilinx Kintex-7 `xc7k325tffg900-2` FPGA 上。
+## 🏆 上板与仿真测试成绩
 
-## 上板实测成绩
+本项目采用 **软硬件一体化** 验证流程，通过 Vivado 本地/上板测试 与 Verilator 极速仿真（软硬件行为 100% 对齐）。
 
-> 以下结果均为 **FPGA 上板实测**，程序为 src2（正式评测程序）。
+### 1. 决赛回归测试 (test_src - 包含 M 扩展与 CSR 的复杂回归程序)
 
-| 版本 | 频率 | WNS | 板上时间 | COE | 说明 |
-|------|------|-----|---------|-----|------|
-| v6 (队友基线) | 200MHz | -0.364ns | **12.232s** | src2 | BHT + 扇出复制 |
-| v7 | 200MHz | -0.311ns | **12.232s** | src2 | +JAL-in-FS, +DS预计算target |
-| v8 | 200MHz | -0.223ns | **13.478s** | src2 | +注册FS重定向 (IPC损失大) |
-| v9 | 200MHz | +0.048ns ✅ | **13.478s** | src2 | +DS预计算比较 (时序闭合) |
-| **v10** | **200MHz** | **+0.023ns ✅** | **12.232s** | src2 | 回退注册重定向+保留DS比较 |
-| v11 (超频) | 250MHz | -0.794ns | **9.786s** 🏆 | src2 | v10超频到250MHz |
-| v12 | 200MHz | +0.022ns ✅ | **12.232s** | src2 | +BHT 256+精细hazard (无效果) |
-| v14 | 200MHz | -0.403ns | **11.292s** | src2 | +MS load前递 (IPC大幅提升) |
-| v15 | 200MHz | -0.364ns | 待测 | src2 | +注册br_taken |
+> 以下为**决赛准备阶段**最新软硬件对齐数据：
 
-### 最佳成绩
+| 平台 | 频率 | 周期计数 | 最终数码管显示 | 最终 LED 状态 | 状态结论 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Verilator 极速仿真** | - | **11,821** | `37811821` | `0x078b7323` | 运行至终点，测试 100% 通过 ✅ |
+| **FPGA 物理上板** | 200MHz | **11,821** | `37811821` | 对勾 + 右侧 8 LED 全亮 | 实测行为与仿真 100% 吻合 ✅ |
 
-- **200MHz 最佳**: v14 @ 200MHz = **11.292s**（MS load前递，load-use stall 2→1拍）
-- **超频最佳**: v11 @ 250MHz = **9.786s** 🏆（超越队友的 10.008s）
+*注：数码管 `37811821` 前三位代表运行状态，后五位 `11821` 为 CPU 实际运行周期数。在 TAGE v2 + Loop Predictor 驱动下，IPC 表现极佳。*
 
-## 架构概览
+### 2. 基础性能测试 (src2 - 官方第二套评测程序)
 
+| 版本 | 频率 | WNS | 板上时间 | 优化特性 | 状态 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **v14 (性能最佳)** | 200MHz | -0.403ns | **11.292s** | MS Load 前递 (load-use stall 2→1拍) | 运行通过 ✅ |
+| **v11 (超频最佳)** | 250MHz | -0.794ns | **9.786s** 🏆 | v10 架构超频 250MHz | 运行通过 ✅ |
+| **v10 (时序闭合)** | 200MHz | +0.023ns ✅ | **12.232s** | DS 预计算比较器 | 运行通过 ✅ |
+| **v6 (队友基线)** | 200MHz | -0.364ns | **12.232s** | 256-entry BHT 基线 | 运行通过 ✅ |
+
+---
+
+## ⚡ 决赛微架构特性
+
+我们的处理器采用典型的五级流水线架构：
+```text
+PS (Pre-IF) ──> FS (Fetch) ──> DS (Decode) ──> ES (Execute) ──> MS (Memory) ──> WS (Writeback)
 ```
-PS → FS → DS → EXE → MEM → WB
-```
 
-### 核心微架构特性
+### 核心设计亮点
+* **🔥 TAGE-v2 & Loop Predictor-v3**：引入高精度 TAGE 分支预测器及循环预测器，与 PS/FS 级两周期重定向逻辑深度融合，极大降低分支预测失误率。
+* **🛠️ 硬件 M 扩展（乘除法器）**：在 ES 级集成 3 周期流水线乘法器 与 33 周期迭代商/余数除法器，支持异常自动状态机复位。
+* **🛡️ CSR & 异常陷入机制**：实现 `mstatus`, `mie`, `mtvec`, `mepc`, `mcause` 等核心 CSR 寄存器，支持非法指令/陷入异常处理及 `MRET` 指令重定向。
+* **🚀 MS Load 前递**：将 Load 字节对齐提前到 MEM 级，前递对齐后的访存数据，实现 load-use stall 缩减至 1 拍。
+* **📐 时序逻辑分离**：在 DS 级进行部分分支判断的预计算，缩短 ES 级关键路径；同时，对访存 DRAM 输出寄存器增加一拍锁存对齐，保证物理高频时序闭合。
 
-| 特性 | 说明 |
-|------|------|
-| **JAL-in-FS** | JAL 在 FS 级零惩罚解析 |
-| **BHT 动态预测** | 256 entries, 2-bit 饱和计数器, PC[9:2]索引 |
-| **DS 预计算 target** | 分支目标地址在 DS 级提前计算，EXE 无加法器 |
-| **MS load 前递** | Load 对齐提前到 MEM 级，前递 load 结果，load-use stall 1拍 |
-| **精细 hazard** | use_rs1/use_rs2 检测，避免不必要的 stall |
-| **注册 br_taken** | EXE mispredict 重定向注册到 PS，打断 EXE→IROM 关键路径 |
+---
 
-### 分支惩罚
-
-| 指令类型 | 惩罚 |
-|----------|------|
-| 顺序执行 | 0 拍 |
-| JAL | 0 拍 (FS解析) |
-| 预测正确的 B-type | 0 拍 |
-| 预测错误的 B-type | 4 拍 (注册重定向) |
-| JALR | 4 拍 |
-
-## 目录结构
+## 📁 目录结构
 
 ```text
 user/
-├─ src/
-│  ├─ core/           # CPU 核心流水线
-│  │  ├─ myCPU.sv     # 顶层互联
-│  │  ├─ core_ps.v    # Pre-IF (PC控制)
-│  │  ├─ core_fs.v    # IF (取指+BHT+JAL)
-│  │  ├─ core_ds.v    # ID (译码+前递+hazard)
-│  │  ├─ core_es.v    # EXE (执行+分支判断)
-│  │  ├─ core_ms.v    # MEM (访存+load对齐+前递)
-│  │  ├─ core_ws.v    # WB (写回)
-│  │  ├─ core_bht.v   # 256-entry BHT
-│  │  └─ regfile.v    # 寄存器文件
-│  └─ new/            # SoC 顶层和外设
-├─ data/new/          # XDC 约束
-├─ ip/                # Vivado IP (PLL, IROM, DRAM)
-└─ prj/
-   ├─ coe/            # 程序 COE 文件 (src0/src1/src2/test_src)
-   └─ bitstream/      # 生成的 bit 流
+├── src/
+│   ├── core/               # CPU 核心流水线 RTL
+│   │   ├── myCPU.sv        # 顶层互联
+│   │   ├── core_ps.v       # Pre-IF (PC控制、CSR重定向、2周期分支处理)
+│   │   ├── core_fs.v       # IF (取指、JAL-in-FS、BHT预测)
+│   │   ├── core_ds.v       # ID (译码、M扩展与CSR读写、Stall控制)
+│   │   ├── core_es.v       # EXE (执行、3周期流水乘法器、33周期除法器)
+│   │   ├── core_ms.v       # MEM (访存、Load字节对齐与前递)
+│   │   ├── core_ws.v       # WB (写回、异常传递)
+│   │   ├── core_tage.v     # TAGE 分支预测器核心
+│   │   └── core_loop_pred.v# 循环预测器核心
+│   └── new/                # SoC 顶层与串口等通信外设
+├── sim/
+│   ├── new/                # Vivado XSim 测试集
+│   └── verilator/          # Verilator 极速仿真工具链 (包含 tb_led.cpp 与内存模拟)
+├── ip/                     # Vivado IP 配置文件 (PLL、IROM BRAM、DRAM BRAM)
+├── data/new/               # 物理引脚与时序 XDC 约束
+└── prj/
+    ├── coe/                # 测试程序 COE 目录 (irom/dram 对应)
+    └── bitstream/          # 实际上板 bitstream 生成归档与测试记录
 ```
 
-## 开发环境
+---
 
-- Vivado `2023.2`
-- FPGA: Xilinx Kintex-7 `xc7k325tffg900-2`
-- 仿真: Vivado XSim
+## 💻 开发与验证指南
 
-## 构建说明
+### 1. 极速 Verilator 本地仿真
 
-### 切换 COE 程序
+本地仿真可摆脱 Vivado 编译速度限制。仿真工具链和脚本位于 `sim/verilator/` 目录下。
 
-IROM (分布式 RAM):
+* **依赖安装**：在本地已装有 MSYS2 / GCC / Verilator 的环境下运行：
+  ```powershell
+  ./sim/verilator/install_local_tools.ps1
+  ```
+* **一键仿真**：
+  ```powershell
+  ./sim/verilator/run_led_sim.ps1
+  ```
+  该脚本会自动编译最新的 RTL 并加载 `test_src` 回归测试代码进行仿真，最终输出 LED 与数码管结果。
+
+### 2. Vivado 编译与 COE 切换
+
+#### 切换评测程序（COE 文件）
+由于决赛与初赛采用不同的 COE 文件进行验证，修改程序时需通过 Vivado 进行 IP 重生成：
+
+* **IROM (指令 ROM - 对应程序)**：
+  ```tcl
+  set_property -dict [list CONFIG.coefficient_file {../../../prj/coe/<src_name>/irom.coe}] [get_ips IROM]
+  synth_ip [get_ips IROM] -force
+  ```
+* **DRAM (数据 RAM - 对应数据)**：
+  ```tcl
+  set_property -dict [list CONFIG.Coe_File {../../../prj/coe/<src_name>/dram.coe}] [get_ips DRAM_BRAM]
+  synth_ip [get_ips DRAM_BRAM] -force
+  ```
+
+#### 运行综合与实现
+项目已规定，在 Vivado 中执行多线程综合/实现时，必须使用 **16 线程** 进行加速：
 ```tcl
-set_property -dict [list CONFIG.coefficient_file {../../../prj/coe/<src_name>/irom.coe}] [get_ips IROM]
-synth_ip [get_ips IROM] -force
+launch_runs impl_1 -jobs 16
 ```
 
-DRAM (BRAM):
-```tcl
-set_property -dict [list CONFIG.Coe_File {../../../prj/coe/<src_name>/dram.coe}] [get_ips DRAM_BRAM]
-synth_ip [get_ips DRAM_BRAM] -force
-```
+> ⚠️ **频率与外设对齐关键提示**
+>
+> 每次通过 PLL 修改 `cpu_clk` 的运行频率（例如从 200MHz 调至 250MHz 超频）时，必须同步修改 `src/new/top.sv` 等顶层模块中所有依赖该时钟的外设时钟频率参数（如 UART 的 `.CLK_FREQ` 属性），防止由于时序偏移导致串口波特率失效而上板通信异常。
 
-### 超频到 250MHz
+---
 
-```tcl
-set_property -dict [list CONFIG.CLKOUT2_REQUESTED_OUT_FREQ {250}] [get_ips pll]
-synth_ip [get_ips pll] -force
-```
-> **注意**: 同时需要将 `src/new/top.sv` 中 UART 的 `.CLK_FREQ` 改为 `250000000`。
+## 📄 分支维护与提交规范
 
-### 分支预测
+详细工作与提交规则已持久化在项目根目录 [.agents/AGENTS.md](file:///d:/BaiduNetdiskDownload/CICIEC/work_prj/2026JYD-digital_twin/.agents/AGENTS.md) 中。
 
-详见 [CHANGELOG.md](./CHANGELOG.md)。
-
-## 注意事项
-
-- 请不要提交 `.Xil/`、`.runs/`、`.cache/`、`.sim/` 等 Vivado 生成目录
-- 协同开发建议只提交：`src/`、`data/`、`ip/**/*.xci`、`prj/coe/`
+* **分支划分**：
+  * `main`：保存经过实际上板测试完全通过 the 最新稳定代码，严禁直接在主干编写代码。
+  * `feature/perf-tage-mext-dev`：当前活跃的决赛开发与行动主分支。
+* **推送前置检查**：提交推送前，务必保证**外设频率对齐**、**本地仿真结果与上板实测一致**，并确保 `.gitignore` 过滤未跟踪的垃圾中间件。
