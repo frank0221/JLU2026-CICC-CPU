@@ -263,4 +263,19 @@ assign pc_next = ras_predict                             ? ras_top              
 // RAS prediction signal for PS
 assign inst_jalr_ras = ras_predict;
 
+`ifndef SYNTHESIS
+integer cnt_branch_resolved   = 0;
+integer cnt_branch_mispredict = 0;
+
+always @(posedge clk) begin
+    if (!reset) begin
+        if (bht_update_en) begin
+            cnt_branch_resolved <= cnt_branch_resolved + 1;
+            if (es_b_mispredict)
+                cnt_branch_mispredict <= cnt_branch_mispredict + 1;
+        end
+    end
+end
+`endif
+
 endmodule

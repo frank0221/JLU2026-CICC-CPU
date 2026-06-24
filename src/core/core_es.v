@@ -483,4 +483,27 @@ assign data_sram_wdata   = (es_access_size == 2'b10) ? es_rs2_value :
                            (es_st_addr == 2'b10)     ? {8'b0, es_rs2_value[7:0], 16'b0} :
                                                         {es_rs2_value[7:0], 24'b0};
 
+`ifndef SYNTHESIS
+integer cnt_cycles_es = 0;
+integer cnt_mul_inst  = 0;
+integer cnt_div_inst  = 0;
+integer cnt_stall_mul = 0;
+integer cnt_stall_div = 0;
+
+always @(posedge clk) begin
+    if (!reset) begin
+        cnt_cycles_es <= cnt_cycles_es + 1;
+        if (es_valid && es_is_mul && (mul_stage == 2'd0))
+            cnt_mul_inst <= cnt_mul_inst + 1;
+        if (div_start)
+            cnt_div_inst <= cnt_div_inst + 1;
+        
+        if (es_valid && es_is_mul && !es_ready_go)
+            cnt_stall_mul <= cnt_stall_mul + 1;
+        if (es_valid && es_is_div && !es_ready_go)
+            cnt_stall_div <= cnt_stall_div + 1;
+    end
+end
+`endif
+
 endmodule
