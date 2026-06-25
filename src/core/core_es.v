@@ -21,9 +21,6 @@ module exe_stage(
     output     [`BR_BUS_WD -1:0]             br_bus              ,
     output                                   br_stall            ,
     output                                   es_br_taken         ,
-    // B-type mispredict combinational bypass (2-cycle penalty)
-    output                                   es_b_mispredict     ,
-    output     [  31: 0]                     es_b_correct_pc     ,
     // BHT update
     output                                   bht_update_en       ,
     output     [   7: 0]                     bht_update_idx      ,
@@ -457,8 +454,8 @@ wire es_jalr_redirect    = es_inst_jalr & !jalr_ras_hit & es_valid & !ws_ex & !w
 // es_br_taken: ANY redirect (used by DS to squash wrong instruction)
 assign es_br_taken = es_b_mispredict_raw | es_jalr_redirect;
 
-// br_stall: only JALR redirect needs to stall FS (3-cycle path)
-assign br_stall = es_jalr_redirect;
+// br_stall: both B-type mispredict and JALR redirect need to stall FS and trigger registered redirect
+assign br_stall = es_br_taken;
 
 // Correct PC for mispredicted branches (es_br_b_target from DS, no adder!)
 // Optimization: use es_fw_or_bw (register direct, no comparison needed) instead of
@@ -467,12 +464,11 @@ assign br_stall = es_jalr_redirect;
 //   backward (fw_or_bw=0, predicted taken) → actually NOT taken → correct = pc+4
 wire [31:0] es_correct_pc = es_fw_or_bw ? es_br_b_target : (es_pc + 32'd4);
 
-// br_bus: only carries JALR redirect (registered path in PS)
-assign br_bus = {es_jalr_redirect, jalr_target};
+// Unified redirect target selection
+wire [31:0] redirect_target_val = es_jalr_redirect ? jalr_target : es_correct_pc;
 
-// B-type mispredict: combinational bypass to PS (2-cycle path)
-assign es_b_mispredict  = es_b_mispredict_raw;
-assign es_b_correct_pc  = es_correct_pc;
+// br_bus: carries both JALR redirect and B-type mispredict (registered path in PS)
+assign br_bus = {es_br_taken, redirect_target_val};
 
 // BHT update: send actual result back to BHT when branch resolves
 assign bht_update_en    = es_is_branch & es_valid & !ws_ex & !ws_mret;

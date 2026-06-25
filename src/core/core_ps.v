@@ -21,10 +21,8 @@ module pre_if_stage(                                                // instructi
     input                    inst_b_type         ,
     input                    inst_jal_fs         ,
     input      [  31: 0]     new_pc              ,
-    input                    inst_jalr_ras       ,
-    // B-type mispredict combinational bypass from EXE (2-cycle penalty)
-    input                    es_b_mispredict     ,
-    input      [  31: 0]     es_b_correct_pc     
+    input                    inst_jalr_ras
+    // B-type mispredict comb bypass inputs removed for registered redirect
     );
 
 //-------------------------------------------------------------
@@ -97,7 +95,6 @@ wire new_pc_judge = inst_b_type | inst_jal_fs | inst_jalr_ras;
 assign ps_pc            = ws_mret                   ? csr_mepc  :
                           ws_ex                     ? csr_mtvec :
                           redirect_valid            ? redirect_target :
-                          es_b_mispredict           ? es_b_correct_pc :
                           new_pc_judge              ? new_pc    :
                           seq_pc;
 
