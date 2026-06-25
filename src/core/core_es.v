@@ -171,17 +171,17 @@ assign {
 assign es_mem_addr      = es_rs1_value + {{20{es_imm[11]}}, es_imm};
 
 //-------------------------------------------------------------
-// LUTRAM Stack Cache (2048 words x 32-bit Write-Through)
+// LUTRAM Stack Cache (256 words x 32-bit Write-Through)
 //-------------------------------------------------------------
-wire is_stack_addr = (es_mem_addr[31:12] == 20'h80121) || (es_mem_addr[31:12] == 20'h80120);
+wire is_stack_addr = (es_mem_addr[31:10] == 22'h200483);
 wire es_is_stack_load = es_res_from_mem && is_stack_addr && es_valid;
 
-reg [31:0] stack_ram [2047:0];
+reg [31:0] stack_ram [255:0];
 
 // Simulation initialization
 initial begin : stack_init
     integer i;
-    for (i = 0; i < 2048; i = i + 1) begin
+    for (i = 0; i < 256; i = i + 1) begin
         stack_ram[i] = 32'b0;
     end
 end
@@ -189,15 +189,15 @@ end
 // Synchronous write (Write-Through)
 always @(posedge clk) begin
     if (data_sram_wen && is_stack_addr) begin
-        if (data_sram_wstrb[0]) stack_ram[es_mem_addr[12:2]][ 7: 0] <= data_sram_wdata[ 7: 0];
-        if (data_sram_wstrb[1]) stack_ram[es_mem_addr[12:2]][15: 8] <= data_sram_wdata[15: 8];
-        if (data_sram_wstrb[2]) stack_ram[es_mem_addr[12:2]][23:16] <= data_sram_wdata[23:16];
-        if (data_sram_wstrb[3]) stack_ram[es_mem_addr[12:2]][31:24] <= data_sram_wdata[31:24];
+        if (data_sram_wstrb[0]) stack_ram[es_mem_addr[9:2]][ 7: 0] <= data_sram_wdata[ 7: 0];
+        if (data_sram_wstrb[1]) stack_ram[es_mem_addr[9:2]][15: 8] <= data_sram_wdata[15: 8];
+        if (data_sram_wstrb[2]) stack_ram[es_mem_addr[9:2]][23:16] <= data_sram_wdata[23:16];
+        if (data_sram_wstrb[3]) stack_ram[es_mem_addr[9:2]][31:24] <= data_sram_wdata[31:24];
     end
 end
 
 // Asynchronous read & Alignment
-wire [31:0] stack_rdata = stack_ram[es_mem_addr[12:2]];
+wire [31:0] stack_rdata = stack_ram[es_mem_addr[9:2]];
 
 wire [1:0]  es_ld_addr      = es_mem_addr[1:0];
 wire [7:0]  es_raw_byte     = (es_ld_addr == 2'b00) ? stack_rdata[ 7: 0] :
