@@ -185,8 +185,12 @@ wire es_hazard_rs2 = use_rs2 && (rs2 != 5'b0) && (rs2 == es_rf_dest);
 wire ms_hazard_rs1 = use_rs1 && (rs1 != 5'b0) && (rs1 == ms_rf_dest);
 wire ms_hazard_rs2 = use_rs2 && (rs2 != 5'b0) && (rs2 == ms_rf_dest);
 
+wire is_store = inst_sb || inst_sh || inst_sw;
+wire es_store_hazard = is_store && es_blk_valid && (rs2 != 5'b0) && (rs2 == es_rf_dest);
+
 assign ds_ready_go      = !(es_blk_valid && (es_hazard_rs1 || es_hazard_rs2))
                          && !(ms_blk_valid && (ms_hazard_rs1 || ms_hazard_rs2))
+                         && !es_store_hazard
                          && !(csr_op && ((es_csr_pending && es_csr_pending_addr == csr_addr) ||
                                          (ms_csr_pending && ms_csr_pending_addr == csr_addr) ||
                                          (ws_csr_pending && ws_csr_pending_addr == csr_addr)))
@@ -419,9 +423,8 @@ assign use_rs1          = ~(inst_jal | inst_lui | inst_auipc | inst_fence_i | in
                             inst_ebreak | inst_mret | inst_wfi | inst_csrrwi | inst_csrrsi |
                             inst_csrrci);
 assign use_rs2          = inst_add | inst_sub | inst_slt | inst_sltu | inst_and | inst_or |
-                          inst_xor | inst_sll | inst_srl | inst_sra | inst_sb | inst_sh |
-                          inst_sw | inst_beq | inst_bne | inst_blt | inst_bge | inst_bltu |
-                          inst_bgeu | is_mext;
+                          inst_xor | inst_sll | inst_srl | inst_sra | inst_beq | inst_bne |
+                          inst_blt | inst_bge | inst_bltu | inst_bgeu | is_mext;
 assign rs1_is_4         = inst_jal | inst_jalr;
 assign rs1_is_imm_u     = inst_lui | inst_auipc;
 assign rs2_is_imm       = inst_addi | inst_slti | inst_sltiu | inst_andi | inst_ori | inst_xori |

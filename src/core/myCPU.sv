@@ -237,7 +237,9 @@ exe_stage exe_stage(
     .data_sram_wen   (data_sram_wen   ),
     .data_sram_wstrb (data_sram_wstrb ),
     .data_sram_addr  (data_sram_addr  ),
-    .data_sram_wdata (data_sram_wdata )
+    .data_sram_wdata (data_sram_wdata ),
+    .ms_fwd_blk_bus  (ms_fwd_blk_bus  ),
+    .ws_to_rf_bus    (ws_to_rf_bus    )
 );
 // MEM stage
 mem_stage mem_stage(
