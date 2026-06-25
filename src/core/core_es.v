@@ -179,7 +179,7 @@ wire es_is_stack_load = es_res_from_mem && is_stack_addr && es_valid;
 reg [31:0] stack_ram [2047:0];
 
 // Simulation initialization
-initial begin
+initial begin : stack_init
     integer i;
     for (i = 0; i < 2048; i = i + 1) begin
         stack_ram[i] = 32'b0;
