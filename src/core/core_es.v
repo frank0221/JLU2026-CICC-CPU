@@ -21,9 +21,6 @@ module exe_stage(
     output     [`BR_BUS_WD -1:0]             br_bus              ,
     output                                   br_stall            ,
     output                                   es_br_taken         ,
-    // B-type mispredict combinational bypass (2-cycle penalty)
-    output                                   es_b_mispredict     ,
-    output     [  31: 0]                     es_b_correct_pc     ,
     // BHT update
     output                                   bht_update_en       ,
     output     [   7: 0]                     bht_update_idx      ,
@@ -35,7 +32,10 @@ module exe_stage(
     output                   data_sram_wen        ,
     output     [   3: 0]     data_sram_wstrb     ,
     output     [  31: 0]     data_sram_addr      ,
-    output     [  31: 0]     data_sram_wdata     
+    output     [  31: 0]     data_sram_wdata     ,
+    // forward & writeback buses for Store rs2 bypass
+    input      [`MS_FWD_BLK_BUS_WD -1:0]     ms_fwd_blk_bus      ,
+    input      [`WS_TO_RF_BUS_WD -1:0]       ws_to_rf_bus
 );
 //-------------------------------------------------------------
 // pipeline
@@ -165,39 +165,82 @@ assign {
     es_pc                                                           //32 :0
 } = ds_to_es_bus_r;
 
+assign es_mem_addr      = es_rs1_value + {{20{es_imm[11]}}, es_imm};
+
+//-------------------------------------------------------------
+// LUTRAM Stack Cache (256 words x 32-bit Write-Through)
+//-------------------------------------------------------------
+wire is_stack_addr = (es_mem_addr[31:10] == 22'h200483);
+wire es_is_stack_load = es_res_from_mem && is_stack_addr && es_valid;
+
+reg [31:0] stack_ram [255:0];
+
+// Simulation initialization
+initial begin : stack_init
+    integer i;
+    for (i = 0; i < 256; i = i + 1) begin
+        stack_ram[i] = 32'b0;
+    end
+end
+
+// Synchronous write (Write-Through)
+always @(posedge clk) begin
+    if (data_sram_wen && is_stack_addr) begin
+        if (data_sram_wstrb[0]) stack_ram[es_mem_addr[9:2]][ 7: 0] <= data_sram_wdata[ 7: 0];
+        if (data_sram_wstrb[1]) stack_ram[es_mem_addr[9:2]][15: 8] <= data_sram_wdata[15: 8];
+        if (data_sram_wstrb[2]) stack_ram[es_mem_addr[9:2]][23:16] <= data_sram_wdata[23:16];
+        if (data_sram_wstrb[3]) stack_ram[es_mem_addr[9:2]][31:24] <= data_sram_wdata[31:24];
+    end
+end
+
+// Asynchronous read & Alignment
+wire [31:0] stack_rdata = stack_ram[es_mem_addr[9:2]];
+
+wire [1:0]  es_ld_addr      = es_mem_addr[1:0];
+wire [7:0]  es_raw_byte     = (es_ld_addr == 2'b00) ? stack_rdata[ 7: 0] :
+                              (es_ld_addr == 2'b01) ? stack_rdata[15: 8] :
+                              (es_ld_addr == 2'b10) ? stack_rdata[23:16] :
+                                                      stack_rdata[31:24] ;
+
+wire [15:0] es_raw_halfword = es_ld_addr[1] ? stack_rdata[31:16]
+                                            : stack_rdata[15: 0] ;
+
+wire [31:0] stack_rdata_aligned = es_inst_lw  ? stack_rdata :
+                                  es_inst_lhu ? {16'b0, es_raw_halfword} :
+                                  es_inst_lh  ? {{16{es_raw_halfword[15]}}, es_raw_halfword} :
+                                  es_inst_lbu ? {24'b0, es_raw_byte} :
+                                  es_inst_lb  ? {{24{es_raw_byte[7]}}, es_raw_byte} :
+                                                32'b0;
+
 //to ms
 wire    [  31: 0]     es_epc             ;
 wire                  es_ex              ;
 wire    [  31: 0]     es_excode          ;
 
 assign es_to_ms_bus = {
-    // Slot B result (39 bits, 259:221)
-    es_slot_b_valid ,                                               //259
-    es_gpr_we_b     ,                                               //258
-    es_dest_b       ,                                               //257:253
-    es_alu_result_b ,                                               //252:221
-    // Original (221 bits, 220:0)
-    es_einst        ,                                               //220:189
-    inst_ebreak     ,                                               //188:188
-    inst_ecall      ,                                               //187:187
-    es_epc          ,                                               //186:155
-    es_excode       ,                                               //154:123
-    es_ex           ,                                               //122:122
-    inst_mret       ,                                               //121:121
-    es_csr_op       ,                                               //120:120
+    stack_rdata_aligned,                                            //253:221
+    es_is_stack_load,                                               //220:220
+    es_einst        ,                                               //219:188
+    inst_ebreak     ,                                               //187:187
+    inst_ecall      ,                                               //186:186
+    es_epc          ,                                               //185:154
+    es_excode       ,                                               //153:122
+    es_ex           ,                                               //121:121
+    inst_mret       ,                                               //120:120
+    es_csr_op       ,                                               //119:119
     es_csr_we       ,
-    es_csr_addr     ,                                               //119:108
-    es_csr_wdata    ,                                               //107:76
-    es_inst_lw      ,                                               //75:75
-    es_inst_lh      ,                                               //74:74
-    es_inst_lhu     ,                                               //73:73
-    es_inst_lb      ,                                               //72:72
-    es_inst_lbu     ,                                               //71:71
-    es_res_from_mem ,                                               //70:70
-    es_gpr_we       ,                                               //69:69
-    es_dest         ,                                               //68:64
-    es_exe_result   ,                                               //63:32
-    es_pc                                                           //31:0
+    es_csr_addr     ,                                               //118:107
+    es_csr_wdata    ,                                               //106:75
+    es_inst_lw      ,                                               //74:74
+    es_inst_lh      ,                                               //73:73
+    es_inst_lhu     ,                                               //72:72
+    es_inst_lb      ,                                               //71:71
+    es_inst_lbu     ,                                               //70:70
+    es_res_from_mem ,                                               //69:69
+    es_gpr_we       ,                                               //68:68
+    es_dest         ,                                               //67:63
+    es_exe_result   ,                                               //62:31
+    es_pc                                                           //30:0
 };
 
 //es reg
@@ -241,31 +284,25 @@ wire [32:0] mul_b_comb = (es_mext_op == 3'h3 || es_mext_op == 3'h2)
                         ? {1'b0, es_rs2_value}
                         : {es_rs2_value[31], es_rs2_value};
 
-reg signed [32:0] mul_a_r, mul_b_r;
 reg        [63:0] mul_prod_r;
-reg               mul_is_low_r, mul_is_low_r2;
-reg  [1:0]        mul_stage;
+reg               mul_is_low_r2;
+reg               mul_stage;
 
-wire signed [65:0] mul_prod_p = mul_a_r * mul_b_r;
+wire signed [65:0] mul_prod_p = $signed(mul_a_comb) * $signed(mul_b_comb);
 
 always @(posedge clk) begin
     if (reset || ws_ex || ws_mret) begin
         mul_stage <= 0;
     end else if (mul_stage == 0 && es_valid && es_is_mul) begin
-        mul_a_r      <= $signed(mul_a_comb);
-        mul_b_r      <= $signed(mul_b_comb);
-        mul_is_low_r <= (es_mext_op == 3'h0);
-        mul_stage    <= 1;
-    end else if (mul_stage == 1) begin
         mul_prod_r    <= mul_prod_p[63:0];
-        mul_is_low_r2 <= mul_is_low_r;
-        mul_stage     <= 2;
-    end else if (mul_stage == 2 && ms_allowin) begin
-        mul_stage <= 0;
+        mul_is_low_r2 <= (es_mext_op == 3'h0);
+        mul_stage     <= 1;
+    end else if (mul_stage == 1 && ms_allowin) begin
+        mul_stage     <= 0;
     end
 end
 
-assign mul_done_r = (mul_stage == 2);
+assign mul_done_r = (mul_stage == 1);
 wire [31:0] mul_result = mul_is_low_r2 ? mul_prod_r[31:0] : mul_prod_r[63:32];
 
 //-------------------------------------------------------------
@@ -334,7 +371,7 @@ assign es_exe_result    = es_is_mext ? mext_result   :
                           es_csr_op  ? es_csr_rdata  : 
                           es_inst_jl ? es_pc + 32'd4 :
                           es_alu_result;
-assign es_mem_addr      = es_rs1_value + {{20{es_imm[11]}}, es_imm};
+
 //-------------------------------------------------------------
 // alu
 //-------------------------------------------------------------
@@ -355,10 +392,10 @@ wire    [31: 0]     es_rf_data         ;
 wire                es_blk_valid       ;
 wire es_mext_busy = es_is_mext && !es_ready_go;
 
-assign es_fwd_valid     = {4{ es_valid && es_gpr_we && !es_res_from_mem && !es_mext_busy }};
+assign es_fwd_valid     = {4{ es_valid && es_gpr_we && (!es_res_from_mem || es_is_stack_load) && !es_mext_busy }};
 assign es_rf_dest       = es_dest;
-assign es_rf_data       = es_exe_result;
-assign es_blk_valid     = es_valid && (es_res_from_mem || es_mext_busy);
+assign es_rf_data       = es_is_stack_load ? stack_rdata_aligned : es_exe_result;
+assign es_blk_valid     = es_valid && ((es_res_from_mem && !es_is_stack_load) || es_mext_busy);
 
 // Slot B forward (no blocking since ALU-only)
 wire [3:0]  es_fwd_valid_b = {4{ es_valid && es_slot_b_valid && es_gpr_we_b }};
@@ -422,8 +459,8 @@ wire es_jalr_redirect    = es_inst_jalr & !jalr_ras_hit & es_valid & !ws_ex & !w
 // es_br_taken: ANY redirect (used by DS to squash wrong instruction)
 assign es_br_taken = es_b_mispredict_raw | es_jalr_redirect;
 
-// br_stall: only JALR redirect needs to stall FS (3-cycle path)
-assign br_stall = es_jalr_redirect;
+// br_stall: both B-type mispredict and JALR redirect need to stall FS and trigger registered redirect
+assign br_stall = es_br_taken;
 
 // Correct PC for mispredicted branches (es_br_b_target from DS, no adder!)
 // Optimization: use es_fw_or_bw (register direct, no comparison needed) instead of
@@ -432,12 +469,11 @@ assign br_stall = es_jalr_redirect;
 //   backward (fw_or_bw=0, predicted taken) → actually NOT taken → correct = pc+4
 wire [31:0] es_correct_pc = es_fw_or_bw ? es_br_b_target : (es_pc + 32'd4);
 
-// br_bus: only carries JALR redirect (registered path in PS)
-assign br_bus = {es_jalr_redirect, jalr_target};
+// Unified redirect target selection
+wire [31:0] redirect_target_val = es_jalr_redirect ? jalr_target : es_correct_pc;
 
-// B-type mispredict: combinational bypass to PS (2-cycle path)
-assign es_b_mispredict  = es_b_mispredict_raw;
-assign es_b_correct_pc  = es_correct_pc;
+// br_bus: carries both JALR redirect and B-type mispredict (registered path in PS)
+assign br_bus = {es_br_taken, redirect_target_val};
 
 // BHT update: send actual result back to BHT when branch resolves
 assign bht_update_en    = es_is_branch & es_valid & !ws_ex & !ws_mret;
@@ -486,12 +522,63 @@ assign data_sram_wstrb   = (es_access_size == 2'b10) ? 4'b1111 :
                            (es_st_addr == 2'b01)     ? 4'b0010 :
                            (es_st_addr == 2'b10)     ? 4'b0100 :
                                                         4'b1000;
-assign data_sram_wdata   = (es_access_size == 2'b10) ? es_rs2_value :
-                           (es_access_size == 2'b01) ? (es_st_addr[1] ? {es_rs2_value[15:0], 16'b0}
-                                                                      : {16'b0, es_rs2_value[15:0]}) :
-                           (es_st_addr == 2'b00)     ? {24'b0, es_rs2_value[7:0]} :
-                           (es_st_addr == 2'b01)     ? {16'b0, es_rs2_value[7:0], 8'b0} :
-                           (es_st_addr == 2'b10)     ? {8'b0, es_rs2_value[7:0], 16'b0} :
-                                                        {es_rs2_value[7:0], 24'b0};
+wire [4:0] es_rs2 = es_einst[24:20];
+
+// Unpack MEM forwarding
+wire [3:0] ms_fwd_valid;
+wire [4:0] ms_rf_dest;
+wire [31:0] ms_rf_data;
+assign {
+    ms_fwd_valid, // 41:38
+    ms_rf_dest,   // 37:33
+    ms_rf_data    // 32:1
+} = ms_fwd_blk_bus[41:1];
+
+// Unpack WB writeback
+wire [3:0] rf_we;
+wire [4:0] rf_waddr;
+wire [31:0] rf_wdata;
+assign {
+    rf_we,        // 40:37
+    rf_waddr,     // 36:32
+    rf_wdata      // 31:0
+} = ws_to_rf_bus;
+
+// Store rs2 forwarding logic
+wire [31:0] es_rs2_val_fwd = 
+    ((ms_fwd_valid == 4'b1111) && (ms_rf_dest == es_rs2) && (es_rs2 != 5'b0)) ? ms_rf_data :
+    ((rf_we == 4'b1111) && (rf_waddr == es_rs2) && (es_rs2 != 5'b0)) ? rf_wdata :
+    es_rs2_value;
+
+assign data_sram_wdata   = (es_access_size == 2'b10) ? es_rs2_val_fwd :
+                           (es_access_size == 2'b01) ? (es_st_addr[1] ? {es_rs2_val_fwd[15:0], 16'b0}
+                                                                      : {16'b0, es_rs2_val_fwd[15:0]}) :
+                           (es_st_addr == 2'b00)     ? {24'b0, es_rs2_val_fwd[7:0]} :
+                           (es_st_addr == 2'b01)     ? {16'b0, es_rs2_val_fwd[7:0], 8'b0} :
+                           (es_st_addr == 2'b10)     ? {8'b0, es_rs2_val_fwd[7:0], 16'b0} :
+                                                        {es_rs2_val_fwd[7:0], 24'b0};
+
+`ifndef SYNTHESIS
+integer cnt_cycles_es = 0;
+integer cnt_mul_inst  = 0;
+integer cnt_div_inst  = 0;
+integer cnt_stall_mul = 0;
+integer cnt_stall_div = 0;
+
+always @(posedge clk) begin
+    if (!reset) begin
+        cnt_cycles_es <= cnt_cycles_es + 1;
+        if (es_valid && es_is_mul && (mul_stage == 2'd0))
+            cnt_mul_inst <= cnt_mul_inst + 1;
+        if (div_start)
+            cnt_div_inst <= cnt_div_inst + 1;
+        
+        if (es_valid && es_is_mul && !es_ready_go)
+            cnt_stall_mul <= cnt_stall_mul + 1;
+        if (es_valid && es_is_div && !es_ready_go)
+            cnt_stall_div <= cnt_stall_div + 1;
+    end
+end
+`endif
 
 endmodule

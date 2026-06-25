@@ -162,17 +162,12 @@ wire    [  31: 0]     ms_data_sram_rdata;
 //wire    [   1: 0]     ms_st_addr;
 //wire                  es_mem_we_m;
 assign ms_data_sram_rdata = data_sram_rdata; // Direct from BRAM (arrives this cycle)
-// Slot B fields (at top of bus)
-wire                  ms_slot_b_valid;
-wire                  ms_gpr_we_b;
-wire [4:0]            ms_dest_b;
-wire [31:0]           ms_result_b;
+wire [31:0] ms_stack_rdata_aligned;
+wire        ms_is_stack_load;
 
 assign {
-    ms_slot_b_valid ,                                               //259
-    ms_gpr_we_b     ,                                               //258
-    ms_dest_b       ,                                               //257:253
-    ms_result_b     ,                                               //252:221
+    ms_stack_rdata_aligned,
+    ms_is_stack_load,
     ms_einst        ,                                               //220:189
     es_ebreak       ,                                               //188:188
     es_ecall        ,                                               //187:187
@@ -226,7 +221,9 @@ wire [31:0] ms_load_result  = ms_inst_lw  ? ms_data_sram_rdata :
                               ms_inst_lb  ? {{24{ms_raw_byte[7]}}, ms_raw_byte} :
                                             32'b0;
 
-assign ms_result        = ms_res_from_mem ? ms_load_result : ms_exe_result;
+assign ms_result        = ms_is_stack_load ? ms_stack_rdata_aligned :
+                          ms_res_from_mem  ? ms_load_result        : 
+                                             ms_exe_result;
 assign ms_gpr_strb = {4{ms_gpr_we}};
 
 assign ms_to_ws_bus = {
@@ -288,12 +285,14 @@ wire    [31: 0]     ms_rf_data         ;
 
 // With BRAM output register: load data NOT available in MS (arrives 1 cycle late)
 // Only forward non-load ALU results from MS; loads forwarded from WB instead.
-assign ms_fwd_valid     = {4{ ms_valid && ms_gpr_we && !ms_res_from_mem }} & ms_gpr_strb;
+// For stack load, data is available early and can be forwarded.
+assign ms_fwd_valid     = {4{ ms_valid && ms_gpr_we && (!ms_res_from_mem || ms_is_stack_load) }} & ms_gpr_strb;
 assign ms_rf_dest       = ms_dest;
-assign ms_rf_data       = ms_exe_result;  // ALU result only (no load data here)
+assign ms_rf_data       = ms_is_stack_load ? ms_stack_rdata_aligned : ms_exe_result;  // Stack load or ALU result only
 
 // Block DS when load is in MS (data not available yet, arrives at WB)
-wire ms_blk_valid       = ms_valid && ms_res_from_mem;
+// Stack loads do not block because data is available in MS
+wire ms_blk_valid       = ms_valid && ms_res_from_mem && !ms_is_stack_load;
 assign ms_fwd_blk_bus = {
     ms_valid && ms_csr_we && !ws_ex && !ws_mret, // 54:54
     ms_csr_addr,                                 // 53:42

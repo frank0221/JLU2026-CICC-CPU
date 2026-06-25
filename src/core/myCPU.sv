@@ -144,10 +144,7 @@ pre_if_stage pre_if_stage(
     .inst_b_type(inst_b_type),
     .inst_jal_fs(inst_jal_fs),
     .new_pc(pc_next),
-    .inst_jalr_ras(inst_jalr_ras),
-    // B-type mispredict combinational bypass from EXE
-    .es_b_mispredict (es_b_mispredict ),
-    .es_b_correct_pc (es_b_correct_pc )
+    .inst_jalr_ras(inst_jalr_ras)
 );
 
 
@@ -182,9 +179,7 @@ if_stage if_stage(
     .bht_update_taken(bht_update_taken),
     // Loop predictor update from EXE
     .loop_upd_pc         (loop_upd_pc         ),
-    .loop_upd_is_backward(loop_upd_is_backward),
-    // B-type mispredict from EXE
-    .es_b_mispredict (es_b_mispredict )
+    .loop_upd_is_backward(loop_upd_is_backward)
 );
 wire flush;
 wire [31:0] flush_target;
@@ -247,9 +242,6 @@ exe_stage exe_stage(
     .bht_update_taken(bht_update_taken),
     .loop_upd_pc         (loop_upd_pc         ),
     .loop_upd_is_backward(loop_upd_is_backward),
-    // B-type mispredict combinational bypass
-    .es_b_mispredict  (es_b_mispredict ),
-    .es_b_correct_pc  (es_b_correct_pc ),
     // data sram interface
     .data_sram_wen   (es_data_sram_wen   ),
     .data_sram_wstrb (es_data_sram_wstrb ),
@@ -275,7 +267,9 @@ agu_stage agu_stage(
     .data_sram_wen   (data_sram_wen   ),
     .data_sram_wstrb (data_sram_wstrb ),
     .data_sram_addr  (data_sram_addr  ),
-    .data_sram_wdata (data_sram_wdata )
+    .data_sram_wdata (data_sram_wdata ),
+    .ms_fwd_blk_bus  (ms_fwd_blk_bus  ),
+    .ws_to_rf_bus    (ws_to_rf_bus    )
 );
 // MEM stage
 mem_stage mem_stage(

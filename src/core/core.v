@@ -8,7 +8,7 @@
     `define PS_TO_FS_BUS_WD     97      //modify  
     `define FS_TO_DS_BUS_WD     163  //+33: ras_predicted(1) + ras_target(32)
     `define DS_TO_ES_BUS_WD     421  // +1 csr_we
-    `define ES_TO_MS_BUS_WD     222  // +1 csr_we
+    `define ES_TO_MS_BUS_WD     255  // +33 for stack load forwarding
     `define MS_TO_WS_BUS_WD     259  // +1 csr_we
     `define WS_TO_RF_BUS_WD     41
     `define ES_FWD_BLK_BUS_WD   55      // +13 for pending CSR write {valid, addr}

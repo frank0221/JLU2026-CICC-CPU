@@ -190,8 +190,12 @@ wire es_hazard_rs2 = use_rs2 && (rs2 != 5'b0) && (rs2 == es_rf_dest);
 wire ms_hazard_rs1 = use_rs1 && (rs1 != 5'b0) && (rs1 == ms_rf_dest);
 wire ms_hazard_rs2 = use_rs2 && (rs2 != 5'b0) && (rs2 == ms_rf_dest);
 
+wire is_store = inst_sb || inst_sh || inst_sw;
+wire es_store_hazard = is_store && es_blk_valid && (rs2 != 5'b0) && (rs2 == es_rf_dest);
+
 assign ds_ready_go      = !(es_blk_valid && (es_hazard_rs1 || es_hazard_rs2))
                          && !(ms_blk_valid && (ms_hazard_rs1 || ms_hazard_rs2))
+                         && !es_store_hazard
                          && !(csr_op && ((es_csr_pending && es_csr_pending_addr == csr_addr) ||
                                          (ms_csr_pending && ms_csr_pending_addr == csr_addr) ||
                                          (ws_csr_pending && ws_csr_pending_addr == csr_addr)))
@@ -424,9 +428,8 @@ assign use_rs1          = ~(inst_jal | inst_lui | inst_auipc | inst_fence_i | in
                             inst_ebreak | inst_mret | inst_wfi | inst_csrrwi | inst_csrrsi |
                             inst_csrrci);
 assign use_rs2          = inst_add | inst_sub | inst_slt | inst_sltu | inst_and | inst_or |
-                          inst_xor | inst_sll | inst_srl | inst_sra | inst_sb | inst_sh |
-                          inst_sw | inst_beq | inst_bne | inst_blt | inst_bge | inst_bltu |
-                          inst_bgeu | is_mext;
+                          inst_xor | inst_sll | inst_srl | inst_sra | inst_beq | inst_bne |
+                          inst_blt | inst_bge | inst_bltu | inst_bgeu | is_mext;
 assign rs1_is_4         = inst_jal | inst_jalr;
 assign rs1_is_imm_u     = inst_lui | inst_auipc;
 assign rs2_is_imm       = inst_addi | inst_slti | inst_sltiu | inst_andi | inst_ori | inst_xori |
@@ -606,139 +609,73 @@ assign ds_excode        = ileg_inst  ? `EX_IILL :
 assign ds_epc           = (inst_ecall | inst_ebreak) ? ds_pc : fs_epc;
 assign ds_einst         = ds_inst;
 
-//-------------------------------------------------------------
-// Slot B: decode + forwarding + ALU source computation
-//-------------------------------------------------------------
-wire [6:0] opcode_b = ds_inst_b[6:0];
-wire [2:0] funct3_b = ds_inst_b[14:12];
-wire [6:0] funct7_b = ds_inst_b[31:25];
-wire [4:0] shamt_b  = ds_inst_b[24:20];
-wire [11:0] imm_i_b = ds_inst_b[31:20];
-wire [19:0] imm_u_b = ds_inst_b[31:12];
+`ifndef SYNTHESIS
+wire csr_hazard = (csr_op && ((es_csr_pending && es_csr_pending_addr == csr_addr) ||
+                              (ms_csr_pending && ms_csr_pending_addr == csr_addr) ||
+                              (ws_csr_pending && ws_csr_pending_addr == csr_addr)))
+               || ((inst_ecall || inst_ebreak || inst_mret) &&
+                   (es_csr_pending || ms_csr_pending || ws_csr_pending));
 
-wire inst_b_r_type = (opcode_b == 7'b0110011);
-wire inst_b_i_alu  = (opcode_b == 7'b0010011);
-wire inst_b_lui    = (opcode_b == 7'b0110111);
-wire inst_b_auipc  = (opcode_b == 7'b0010111);
-
-// Slot B ALU operation decode
-wire inst_b_add  = inst_b_r_type && (funct3_b == 3'h0) && (funct7_b == 7'h00);
-wire inst_b_sub  = inst_b_r_type && (funct3_b == 3'h0) && (funct7_b == 7'h20);
-wire inst_b_slt  = inst_b_r_type && (funct3_b == 3'h2) && (funct7_b == 7'h00);
-wire inst_b_sltu = inst_b_r_type && (funct3_b == 3'h3) && (funct7_b == 7'h00);
-wire inst_b_and_ = inst_b_r_type && (funct3_b == 3'h7) && (funct7_b == 7'h00);
-wire inst_b_or_  = inst_b_r_type && (funct3_b == 3'h6) && (funct7_b == 7'h00);
-wire inst_b_xor_ = inst_b_r_type && (funct3_b == 3'h4) && (funct7_b == 7'h00);
-wire inst_b_sll  = inst_b_r_type && (funct3_b == 3'h1) && (funct7_b == 7'h00);
-wire inst_b_srl  = inst_b_r_type && (funct3_b == 3'h5) && (funct7_b == 7'h00);
-wire inst_b_sra  = inst_b_r_type && (funct3_b == 3'h5) && (funct7_b == 7'h20);
-wire inst_b_addi  = inst_b_i_alu && (funct3_b == 3'h0);
-wire inst_b_slti  = inst_b_i_alu && (funct3_b == 3'h2);
-wire inst_b_sltiu = inst_b_i_alu && (funct3_b == 3'h3);
-wire inst_b_xori  = inst_b_i_alu && (funct3_b == 3'h4);
-wire inst_b_ori   = inst_b_i_alu && (funct3_b == 3'h6);
-wire inst_b_andi  = inst_b_i_alu && (funct3_b == 3'h7);
-wire inst_b_slli  = inst_b_i_alu && (funct3_b == 3'h1) && (funct7_b == 7'h00);
-wire inst_b_srli  = inst_b_i_alu && (funct3_b == 3'h5) && (funct7_b == 7'h00);
-wire inst_b_srai  = inst_b_i_alu && (funct3_b == 3'h5) && (funct7_b == 7'h20);
-
-wire [9:0] alu_op_b;
-assign alu_op_b[0] = inst_b_add | inst_b_addi | inst_b_lui | inst_b_auipc;
-assign alu_op_b[1] = inst_b_sub;
-assign alu_op_b[2] = inst_b_slt | inst_b_slti;
-assign alu_op_b[3] = inst_b_sltiu | inst_b_sltu;
-assign alu_op_b[4] = inst_b_and_ | inst_b_andi;
-assign alu_op_b[5] = inst_b_or_ | inst_b_ori;
-assign alu_op_b[6] = inst_b_xor_ | inst_b_xori;
-assign alu_op_b[7] = inst_b_sll | inst_b_slli;
-assign alu_op_b[8] = inst_b_srl | inst_b_srli;
-assign alu_op_b[9] = inst_b_sra | inst_b_srai;
-
-// Slot B forwarding: same priority as Slot A
-wire [31:0] rs1_value_b =
-    ((es_fwd_valid == 4'b1111) && (es_rf_dest == rs1_b_idx) && (rs1_b_idx != 5'b0)) ? es_rf_data :
-    ((as_fwd_valid == 4'b1111) && (as_rf_dest == rs1_b_idx) && (rs1_b_idx != 5'b0)) ? as_rf_data :
-    ((ms_fwd_valid == 4'b1111) && (ms_rf_dest == rs1_b_idx) && (rs1_b_idx != 5'b0)) ? ms_rf_data :
-    ((rf_we == 4'b1111) && (rf_waddr == rs1_b_idx) && (rs1_b_idx != 5'b0)) ? rf_wdata : rf_rdata3;
-
-wire [31:0] rs2_value_b =
-    ((es_fwd_valid == 4'b1111) && (es_rf_dest == rs2_b_idx) && (rs2_b_idx != 5'b0)) ? es_rf_data :
-    ((as_fwd_valid == 4'b1111) && (as_rf_dest == rs2_b_idx) && (rs2_b_idx != 5'b0)) ? as_rf_data :
-    ((ms_fwd_valid == 4'b1111) && (ms_rf_dest == rs2_b_idx) && (rs2_b_idx != 5'b0)) ? ms_rf_data :
-    ((rf_we == 4'b1111) && (rf_waddr == rs2_b_idx) && (rs2_b_idx != 5'b0)) ? rf_wdata : rf_rdata4;
-
-// Slot B shift-immediate flag
-wire inst_b_is_shift_imm = inst_b_slli | inst_b_srli | inst_b_srai;
-
-// Pre-compute ALU sources for Slot B
-wire [31:0] slot_b_src1 = (inst_b_lui | inst_b_auipc) ? {imm_u_b, 12'b0} : rs1_value_b;
-wire [31:0] slot_b_src2 = inst_b_lui                  ? 32'b0 :
-                          inst_b_auipc                ? (ds_pc + 32'd4) :
-                          inst_b_is_shift_imm         ? {27'b0, shamt_b} :
-                          (inst_b_i_alu && !inst_b_is_shift_imm) ? {{20{imm_i_b[11]}}, imm_i_b} :
-                          rs2_value_b;
-
-// Intra-pair RAW/WAW check (moved from FS for timing)
-wire [4:0] rd_a_ds  = ds_inst[11:7];
-wire [4:0] rs1_b_ds = ds_inst_b[19:15];
-wire [4:0] rs2_b_ds = ds_inst_b[24:20];
-wire [4:0] rd_b_ds  = ds_inst_b[11:7];
-wire intra_raw = (rd_a_ds != 5'b0) && ((rd_a_ds == rs1_b_ds) || (rd_a_ds == rs2_b_ds));
-wire intra_waw = (rd_a_ds != 5'b0) && (rd_a_ds == rd_b_ds);
-wire intra_hazard = intra_raw || intra_waw;
-
-// Slot B valid and gpr_we (kill Slot B on intra-pair hazard)
-wire slot_b_valid_ds = fs_dual_valid_r && ds_valid && !intra_hazard;
-wire slot_b_gpr_we   = fs_dual_valid_r && !intra_hazard;
-
-// Dual mispredict redirect: FS predicted dual (+8) but DS kills Slot B
-assign ds_dual_redirect    = fs_dual_valid_r && ds_valid && intra_hazard && ds_ready_go && es_allowin && !ws_ex && !ws_mret && !es_br_taken;
-assign ds_dual_redirect_pc = ds_pc + 32'd4;
-
-// ===================== Simulation Performance Counters =====================
-// synthesis translate_off
-integer cnt_cycles       = 0;
-integer cnt_slot_a       = 0;  // Slot A instructions committed
-integer cnt_slot_b       = 0;  // Slot B instructions committed (dual-issue success)
-integer cnt_dual_attempt = 0;  // FS predicted dual (fs_dual_valid_r)
-integer cnt_dual_redirect= 0;  // DS killed Slot B (redirect)
-integer cnt_stall        = 0;  // DS stall cycles (load-use)
-integer cnt_br_flush     = 0;  // Branch misprediction flushes
+integer cnt_cycles         = 0;
+integer cnt_inst           = 0;
+integer cnt_stall_load_use = 0;
+integer cnt_stall_csr      = 0;
+integer cnt_stall_other    = 0;
 
 always @(posedge clk) begin
     if (!reset) begin
         cnt_cycles <= cnt_cycles + 1;
         if (ds_to_es_valid && es_allowin)
-            cnt_slot_a <= cnt_slot_a + 1;
-        if (ds_to_es_valid && es_allowin && slot_b_valid_ds)
-            cnt_slot_b <= cnt_slot_b + 1;
-        if (ds_valid && fs_dual_valid_r)
-            cnt_dual_attempt <= cnt_dual_attempt + 1;
-        if (ds_dual_redirect)
-            cnt_dual_redirect <= cnt_dual_redirect + 1;
-        if (ds_valid && !ds_ready_go)
-            cnt_stall <= cnt_stall + 1;
-        if (es_br_taken)
-            cnt_br_flush <= cnt_br_flush + 1;
+            cnt_inst <= cnt_inst + 1;
+        if (ds_valid && !ds_ready_go) begin
+            if (es_blk_valid && (es_hazard_rs1 || es_hazard_rs2))
+                cnt_stall_load_use <= cnt_stall_load_use + 1;
+            else if (csr_hazard)
+                cnt_stall_csr <= cnt_stall_csr + 1;
+            else
+                cnt_stall_other <= cnt_stall_other + 1;
+        end
     end
 end
 
-// Print summary when simulation ends
 final begin
-    $display("========== IPC Performance Summary ==========");
-    $display("  Total cycles:        %0d", cnt_cycles);
-    $display("  Slot A commits:      %0d", cnt_slot_a);
-    $display("  Slot B commits:      %0d (dual-issue success)", cnt_slot_b);
-    $display("  Total instructions:  %0d", cnt_slot_a + cnt_slot_b);
-    $display("  IPC:                 %0f", real'(cnt_slot_a + cnt_slot_b) / real'(cnt_cycles));
-    $display("  Dual attempt:        %0d", cnt_dual_attempt);
-    $display("  Dual redirect:       %0d (hazard kills)", cnt_dual_redirect);
-    $display("  Dual success rate:   %0f%%", cnt_dual_attempt > 0 ? real'(cnt_slot_b) / real'(cnt_dual_attempt) * 100.0 : 0.0);
-    $display("  Load-use stalls:     %0d", cnt_stall);
-    $display("  Branch flushes:      %0d", cnt_br_flush);
-    $display("=============================================");
+    $display("=============================================================================");
+    $display("                       🚀 JLU2026-CICC CPU 性能与流水线瓶颈分析 🚀            ");
+    $display("=============================================================================");
+    $display(" [基础数据]");
+    $display("   - 仿真总周期数   : %0d 周期", cnt_cycles);
+    $display("   - 成功提交指令数 : %0d 条 (回归测试集)", cnt_inst);
+    $display("   - 处理器基线 IPC : %0.4f (CPI: %0.4f)", real'(cnt_inst) / real'(cnt_cycles), real'(cnt_cycles) / real'(cnt_inst));
+    $display("");
+    $display(" [分支预测性能]");
+    $display("   - 分支指令总数   : %0d 条", $root.student_top.Core_cpu.if_stage.cnt_branch_resolved);
+    $display("   - 预测失败次数   : %0d 次", $root.student_top.Core_cpu.if_stage.cnt_branch_mispredict);
+    $display("   - 综合预测成功率 : %0.2f%%", $root.student_top.Core_cpu.if_stage.cnt_branch_resolved > 0 ? 
+              (real'($root.student_top.Core_cpu.if_stage.cnt_branch_resolved - $root.student_top.Core_cpu.if_stage.cnt_branch_mispredict) / 
+               real'($root.student_top.Core_cpu.if_stage.cnt_branch_resolved) * 100.0) : 0.0);
+    $display("");
+    $display(" [流水线 Stall 周期细分 (瓶颈诊断)]");
+    $display("   -------------------------------------------------------------------------");
+    $display("   Stall 原因        | 产生周期数        | 占总周期比例");
+    $display("   -------------------------------------------------------------------------");
+    $display("   Load-Use Stall    | %-17d | %0.2f%%", cnt_stall_load_use, real'(cnt_stall_load_use) / real'(cnt_cycles) * 100.0);
+    $display("   M-Ext 乘法 Stall  | %-17d | %0.2f%%  (乘法执行: %0d 次)", 
+              $root.student_top.Core_cpu.exe_stage.cnt_stall_mul, 
+              real'($root.student_top.Core_cpu.exe_stage.cnt_stall_mul) / real'(cnt_cycles) * 100.0,
+              $root.student_top.Core_cpu.exe_stage.cnt_mul_inst);
+    $display("   M-Ext 除法 Stall  | %-17d | %0.2f%%  (除法执行: %0d 次)", 
+              $root.student_top.Core_cpu.exe_stage.cnt_stall_div, 
+              real'($root.student_top.Core_cpu.exe_stage.cnt_stall_div) / real'(cnt_cycles) * 100.0,
+              $root.student_top.Core_cpu.exe_stage.cnt_div_inst);
+    $display("   CSR 冒险 Stall    | %-17d | %0.2f%%", cnt_stall_csr, real'(cnt_stall_csr) / real'(cnt_cycles) * 100.0);
+    $display("   其他 ID 级 Stall  | %-17d | %0.2f%%", cnt_stall_other, real'(cnt_stall_other) / real'(cnt_cycles) * 100.0);
+    $display("   -------------------------------------------------------------------------");
+    $display("   总 Stall 周期数   | %-17d | %0.2f%%", 
+              (cnt_stall_load_use + $root.student_top.Core_cpu.exe_stage.cnt_stall_mul + $root.student_top.Core_cpu.exe_stage.cnt_stall_div + cnt_stall_csr + cnt_stall_other),
+              real'(cnt_stall_load_use + $root.student_top.Core_cpu.exe_stage.cnt_stall_mul + $root.student_top.Core_cpu.exe_stage.cnt_stall_div + cnt_stall_csr + cnt_stall_other) / real'(cnt_cycles) * 100.0);
+    $display("=============================================================================");
 end
-// synthesis translate_on
+`endif
 
 endmodule
 

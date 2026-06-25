@@ -19,7 +19,7 @@ module if_stage(
     input                    ws_mret             ,
     // IROM interface
     input      [  31: 0]     inst_sram_rdata     ,
-    output     [  31: 0]     pc_next             ,
+    output reg [  31: 0]     pc_next             ,
     output                   inst_b_type         ,
     output                   inst_jal_fs         ,
     output                   inst_jalr_ras       ,
@@ -27,11 +27,8 @@ module if_stage(
     input                    bht_update_en       ,
     input      [   7: 0]     bht_update_idx      ,
     input                    bht_update_taken    ,
-    // Loop predictor update from EXE
     input      [  31: 0]     loop_upd_pc         ,
-    input                    loop_upd_is_backward,
-    // B-type mispredict from EXE (combinational, 2-cycle penalty)
-    input                    es_b_mispredict
+    input                    loop_upd_is_backward
 );
 
 //-------------------------------------------------------------
@@ -86,27 +83,20 @@ wire                  fs_ready_go        ;
 // Pipeline handshake
 //-------------------------------------------------------------
 assign fs_ready_go      = !br_stall;
-assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall || es_b_mispredict;
-assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret && !es_b_mispredict;
+assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall;
+assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret;
 
 always @(posedge clk) begin
     if (reset) begin
         fs_valid <= 1'b0;
     end else if (br_stall) begin
-        fs_valid <= 1'b0;  // JALR redirect: flush FS (3-cycle path)
-    end else if (es_b_mispredict) begin
-        // B-type mispredict: FS stays valid!
-        // PS already driving correct PC to IROM this cycle (combinational bypass)
-        // At this posedge, IROM is outputting the correct instruction
-        fs_valid <= 1'b1;
+        fs_valid <= 1'b0;  // redirect: flush FS (3-cycle path)
     end else if (fs_allowin) begin
         fs_valid <= ps_to_fs_valid;
     end
 
-    // Latch IROM data: normal path OR B-type mispredict path
-    if (es_b_mispredict) begin
-        ps_to_fs_bus_r <= ps_to_fs_bus;
-    end else if (!br_stall && ps_to_fs_valid && fs_allowin) begin
+    // Latch IROM data
+    if (!br_stall && ps_to_fs_valid && fs_allowin) begin
         ps_to_fs_bus_r <= ps_to_fs_bus;
     end
 end
@@ -124,8 +114,6 @@ reg     [  31: 0]     fs_inst_r          ;
 always @(posedge clk) begin
     if (reset)
         fs_inst_r <= 32'b0;
-    else if (es_b_mispredict)
-        fs_inst_r <= inst_sram_rdata;  // B-type mispredict: latch correct instruction
     else if (ps_to_fs_valid && fs_allowin)
         fs_inst_r <= inst_sram_rdata;
 end
@@ -133,27 +121,44 @@ end
 // output
 assign fs_inst = fs_inst_r;
 
-// Instruction type detection
-assign inst_jal_fs = fs_valid && (fs_inst_r[6:0] == 7'b1101111);  // JAL opcode
-assign inst_b_type = fs_valid && (fs_inst_r[6:0] == 7'b1100011); // B-type opcode
+// Instruction type detection (registered in preceding cycle to optimize critical path)
+reg inst_jal_fs_r;
+reg inst_b_type_r;
+reg inst_jalr_fs_r;
+reg fs_rd_is_link_r;
+reg ras_pop_detect_r;
+
+always @(posedge clk) begin
+    if (reset) begin
+        inst_jal_fs_r    <= 1'b0;
+        inst_b_type_r    <= 1'b0;
+        inst_jalr_fs_r   <= 1'b0;
+        fs_rd_is_link_r  <= 1'b0;
+        ras_pop_detect_r <= 1'b0;
+    end else if (ps_to_fs_valid && fs_allowin) begin
+        inst_jal_fs_r    <= (inst_sram_rdata[6:0] == 7'b1101111);
+        inst_b_type_r    <= (inst_sram_rdata[6:0] == 7'b1100011);
+        inst_jalr_fs_r   <= (inst_sram_rdata[6:0] == 7'b1100111);
+        fs_rd_is_link_r  <= (inst_sram_rdata[11:7] == 5'd1) || (inst_sram_rdata[11:7] == 5'd5);
+        ras_pop_detect_r <= (inst_sram_rdata[6:0] == 7'b1100111) && 
+                            ((inst_sram_rdata[19:15] == 5'd1) || (inst_sram_rdata[19:15] == 5'd5)) && 
+                            !((inst_sram_rdata[11:7] == 5'd1) || (inst_sram_rdata[11:7] == 5'd5));
+    end
+end
+
+assign inst_jal_fs = fs_valid && inst_jal_fs_r;
+assign inst_b_type = fs_valid && inst_b_type_r;
 
 // JALR detection for RAS
-wire inst_jalr_fs  = fs_valid && (fs_inst_r[6:0] == 7'b1100111);  // JALR opcode
-wire [4:0] fs_rd   = fs_inst_r[11:7];
-wire [4:0] fs_rs1  = fs_inst_r[19:15];
-
-// RISC-V link registers: x1 (ra) and x5 (t0/alternate link)
-wire fs_rd_is_link  = (fs_rd  == 5'd1) || (fs_rd  == 5'd5);
-wire fs_rs1_is_link = (fs_rs1 == 5'd1) || (fs_rs1 == 5'd5);
+wire inst_jalr_fs  = fs_valid && inst_jalr_fs_r;
 
 // RAS push: JAL/JALR with rd = link register (function call)
 // Only commit to stack when instruction is consumed by DS
-wire ras_push_commit = (inst_jal_fs || inst_jalr_fs) && fs_rd_is_link
-                     && fs_to_ds_valid;
+wire ras_push_commit = (inst_jal_fs || inst_jalr_fs) && fs_rd_is_link_r && fs_to_ds_valid;
 
 // RAS pop: JALR with rs1 = link register, rd != link (function return)
 // Prediction is immediate (combinational), but stack pop on consume only
-wire ras_pop_detect  = inst_jalr_fs && fs_rs1_is_link && !fs_rd_is_link;
+wire ras_pop_detect  = fs_valid && ras_pop_detect_r;
 wire ras_pop_commit  = ras_pop_detect && fs_to_ds_valid;
 
 //-------------------------------------------------------------
@@ -186,7 +191,6 @@ end
 //-------------------------------------------------------------
 wire [1:0] bht_counter;
 reg  [1:0] bht_counter_r;
-wire       bht_predict_taken;
 
 branch_history_table u_bht(
     .clk           (clk              ),
@@ -198,19 +202,11 @@ branch_history_table u_bht(
     .wr_taken      (bht_update_taken )
 );
 
-always @(posedge clk) begin
-    if (reset)
-        bht_counter_r <= 2'b01;
-    else if (es_b_mispredict)
-        bht_counter_r <= 2'b01;  // safe default on mispredict (breaks critical path)
-    else if (ps_to_fs_valid && fs_allowin)
-        bht_counter_r <= bht_counter;
-end
-
 // BHT prediction: MSB=1 => predict taken
-assign bht_predict_taken = bht_counter_r[1];
+wire bht_predict_taken = bht_counter_r[1];
 
 wire final_predict_taken;
+reg  final_predict_taken_r;
 // predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
 // Must reflect FINAL prediction (BHT + loop override) for correct EXE mispredict detection
 assign predict_taken = ~final_predict_taken;
@@ -234,16 +230,19 @@ loop_predictor u_loop_pred(
 );
 
 always @(posedge clk) begin
-    if (reset)
+    if (reset) begin
+        bht_counter_r <= 2'b01;
         loop_override_r <= 1'b0;
-    else if (es_b_mispredict)
-        loop_override_r <= 1'b0;  // safe default: don't override BHT (breaks critical path)
-    else if (ps_to_fs_valid && fs_allowin)
+        final_predict_taken_r <= 1'b0;
+    end else if (ps_to_fs_valid && fs_allowin) begin
+        bht_counter_r <= bht_counter;
         loop_override_r <= loop_override;
+        final_predict_taken_r <= bht_counter[1] & ~loop_override;
+    end
 end
 
-// Final prediction: BHT taken UNLESS loop predictor says exit
-assign final_predict_taken = bht_predict_taken & ~loop_override_r;
+// Final prediction: BHT taken UNLESS loop predictor says exit (directly registered)
+assign final_predict_taken = final_predict_taken_r;
 
 // Branch target computation
 wire [11:0] br_imm = {fs_inst_r[31], fs_inst_r[7], fs_inst_r[30:25], fs_inst_r[11:8]};
@@ -254,13 +253,34 @@ wire [19:0] jal_imm = {fs_inst_r[31], fs_inst_r[19:12], fs_inst_r[20], fs_inst_r
 wire [31:0] jal_offset = {{12{jal_imm[19]}}, jal_imm, 1'b0};
 wire [31:0] jal_target = fs_pc + jal_offset;
 
-// PC next priority: RAS > JAL > BHT+LoopPred branch > sequential
-assign pc_next = ras_predict                             ? ras_top              :
-                 inst_jal_fs                             ? jal_target           :
-                 (inst_b_type && final_predict_taken)    ? (fs_pc + br_offset)  :
-                                                           (fs_pc + 32'd4)     ;
+// PC next priority: RAS > JAL > BHT+LoopPred branch > sequential (flattened always_comb)
+always @(*) begin
+    if (ras_predict)
+        pc_next = ras_top;
+    else if (inst_jal_fs)
+        pc_next = jal_target;
+    else if (inst_b_type && final_predict_taken)
+        pc_next = fs_pc + br_offset;
+    else
+        pc_next = fs_pc + 32'd4;
+end
 
 // RAS prediction signal for PS
 assign inst_jalr_ras = ras_predict;
+
+`ifndef SYNTHESIS
+integer cnt_branch_resolved   = 0;
+integer cnt_branch_mispredict = 0;
+
+always @(posedge clk) begin
+    if (!reset) begin
+        if (bht_update_en) begin
+            cnt_branch_resolved <= cnt_branch_resolved + 1;
+            if (br_stall)
+                cnt_branch_mispredict <= cnt_branch_mispredict + 1;
+        end
+    end
+end
+`endif
 
 endmodule
