@@ -12,6 +12,8 @@ module csr_file(
 
     output     [ 31:0]       csr_mtvec,
     output     [ 31:0]       csr_mepc,
+    output     [ 31:0]       csr_mtvec_next,
+    output     [ 31:0]       csr_mepc_next,
 
     input      [`WS_TO_CSR_BUS_WD -1:0] ws_to_csr_bus
 );
@@ -64,6 +66,8 @@ assign {
 
 assign csr_mtvec = {csr_mtvec_r[31:2], 2'b00};
 assign csr_mepc  = {csr_mepc_r[31:2], 2'b00};
+assign csr_mtvec_next = {csr_mtvec_r[31:2], 2'b00} + 32'd4;
+assign csr_mepc_next  = {csr_mepc_r[31:2], 2'b00} + 32'd4;
 assign csr_mstatus_read  = {csr_mstatus[31:13], 2'b11, csr_mstatus[10:0]};
 assign csr_mstatus_write = (csr_mstatus & ~32'h0000_0088) | (ws_csr_wdata & 32'h0000_0088);
 

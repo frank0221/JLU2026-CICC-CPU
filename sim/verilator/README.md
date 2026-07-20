@@ -6,6 +6,18 @@ Run from the `user` repo:
 powershell -ExecutionPolicy Bypass -File .\sim\verilator\run_led_sim.ps1 -Cycles 2000000
 ```
 
+The CPU clock defaults to 200 MHz while the peripheral counter clock remains
+50 MHz. Select another simulated CPU frequency with `-CpuMHz`; the testbench
+keeps the two clocks at the requested ratio:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\sim\verilator\run_led_sim.ps1 -CpuMHz 250 -Cycles 2000000
+```
+
+`-CounterMHz` defaults to 50. `-CntTicks` is an optional nonzero override for
+accelerated counter testing; normal frequency-accurate simulation leaves it at
+zero.
+
 The script converts the current Vivado memory images to hex, builds `student_top`, and prints a small terminal panel when LED or the combined 8-digit seven-segment display changes.
 
 The local Windows toolchain is expected under the repo-local `tools` directory:

@@ -5,13 +5,13 @@
     `define BR_BUS_WD           33
     `define WS_TO_CSR_BUS_WD    145  
 
-    `define PS_TO_FS_BUS_WD     97      //modify  
-    `define FS_TO_DS_BUS_WD     163  //+33: ras_predicted(1) + ras_target(32)
-    `define DS_TO_ES_BUS_WD     422  // +1 csr_we
-    `define ES_TO_MS_BUS_WD     222  // +1 csr_we
-    `define MS_TO_WS_BUS_WD     258  // +1 csr_we
+    `define PS_TO_FS_BUS_WD     111
+    `define FS_TO_DS_BUS_WD     178     // +5-bit registered hazard metadata
+    `define DS_TO_ES_BUS_WD     431     // compressed branch/memory controls
+    `define ES_TO_MS_BUS_WD     255  // +registered LVB hit/data
+    `define MS_TO_WS_BUS_WD     224  // load data uses registered bank shadows
     `define WS_TO_RF_BUS_WD     41
-    `define ES_FWD_BLK_BUS_WD   55      // +13 for pending CSR write {valid, addr}
+    `define ES_FWD_BLK_BUS_WD   89      // +1 cache hit +32-bit cached load data
     `define MS_FWD_BLK_BUS_WD   55      // +13 for pending CSR write {valid, addr}
 
     `define EX_IAM              32'h00 // Instruction address misaligned

@@ -38,4 +38,4 @@ xvlog.pb
 
 # Local simulation toolchain and generated Verilator build products
 tools/
-sim/verilator/obj_dir/
+sim/verilator/obj_dir*/
