@@ -168,6 +168,14 @@ wire    [  31: 0]     es_csr_wdata       ;
 wire    [  31: 0]     ds_epc             ;
 wire    [  31: 0]     ds_excode          ;
 wire    [  31: 0]     es_einst           ;
+wire                  es_inst_b_ext      ;
+wire                  es_inst_zext_h     ;
+wire                  es_bext_slow       ;
+wire                  es_bext_use_rs2_unused;
+wire                  es_bext_use_shamt_unused;
+wire    [  31: 0]     b_ext_result       ;
+reg     [  31: 0]     b_ext_result_r     ;
+reg                   b_ext_done         ;
 wire                  ds_ex              ;
 wire                  inst_mret          ;
 
@@ -430,7 +438,39 @@ wire                  es_ready_go        ;
 wire es_is_mul = es_is_mext && !es_mext_op[2];
 wire es_is_div = es_is_mext &&  es_mext_op[2];
 
+// ZEXT.H is only wiring, so keep it on a one-cycle EX fast path.  Requiring
+// es_inst_b_ext preserves normal illegal-instruction behavior when neither
+// ZEXT.H nor its PACK-with-rs2=x0 encoding alias is enabled.
+assign es_inst_zext_h = es_inst_b_ext &&
+                        (es_einst[6:0] == 7'h33) &&
+                        (es_einst[14:12] == 3'h4) &&
+                        ((es_einst[31:25] == 7'h08) ||
+                         (es_einst[31:25] == 7'h04)) &&
+                        (es_einst[24:20] == 5'h0);
+assign es_bext_slow = es_inst_b_ext && !es_inst_zext_h;
+
+// Other B-extension operations occupy EX for two cycles.  The first cycle
+// terminates the large combinational operator at b_ext_result_r; the second
+// cycle forwards only that registered result into the normal backend.
+always @(posedge clk) begin
+    if (reset || ws_ex || ws_mret || redirect_pkt_valid) begin
+        b_ext_done     <= 1'b0;
+        b_ext_result_r <= 32'b0;
+    end else if (es_valid && es_bext_slow) begin
+        if (!b_ext_done) begin
+            b_ext_result_r <= b_ext_result;
+            b_ext_done     <= 1'b1;
+        end else if (es_allowin) begin
+            // Clear only when the completed instruction can really leave EX.
+            b_ext_done <= 1'b0;
+        end
+    end else begin
+        b_ext_done <= 1'b0;
+    end
+end
+
 assign es_ready_go      = !(es_is_div && !div_done) &&
+                          (!es_bext_slow || b_ext_done) &&
                           (!(es_res_from_mem || es_mem_we) || mem_port_allow);
 assign es_allowin       = !es_valid || es_ready_go && ms_allowin;
 assign es_to_ms_valid   = es_valid && es_ready_go && !ws_mret && !ws_ex &&
@@ -452,7 +492,8 @@ end
 always @(posedge clk) begin
     prev_result_dest <= es_dest;
     prev_result_is_lvb <= es_lvb_hit;
-    prev_result_is_special <= es_is_mext || es_csr_op || es_inst_jl;
+    prev_result_is_special <= es_is_mext || es_csr_op || es_inst_jl ||
+                              es_inst_b_ext;
     prev_alu_data <= es_alu_fast_result;
     prev_lvb_data <= es_lvb_data;
     prev_special_data <= es_prev_special_data;
@@ -507,6 +548,18 @@ assign es_alu_rs2      =  es_rs2_is_imm   ? {{20{es_imm[11]}}, es_imm[11:0]} :
                           es_rs2_is_pc    ? es_pc    :
                           es_rs2_is_zero  ? 32'b0    :
                           alu_rs2_value;
+
+// Decode the registered architectural instruction in EX.  op1/op2 use the
+// existing timing-local forwarding and immediate-selection network.
+core_b_ext_unit u_core_b_ext_unit(
+    .inst      (es_einst),
+    .op1       (alu_rs1_value),
+    .op2       (es_alu_rs2),
+    .valid     (es_inst_b_ext),
+    .use_rs2   (es_bext_use_rs2_unused),
+    .use_shamt (es_bext_use_shamt_unused),
+    .result    (b_ext_result)
+);
 
 //-------------------------------------------------------------
 // M-extension multiplier: four independent 17x17 products terminate at the
@@ -658,18 +711,23 @@ wire es_alu_add_sub_class = es_alu_op[0] | es_alu_op[1];
 wire [31:0] es_alu_fast_result = es_alu_add_sub_class ?
                                  es_alu_add_sub_result : es_alu_result;
 
-assign es_exe_result    = es_is_mext ? mext_result   :
-                          es_csr_op  ? es_csr_rdata  : 
-                          es_inst_jl ? es_pc + 32'd4 :
+wire [31:0] es_zext_h_result = {16'b0, alu_rs1_value[15:0]};
+assign es_exe_result    = es_inst_zext_h ? es_zext_h_result :
+                          es_inst_b_ext   ? b_ext_result_r :
+                          es_is_mext    ? mext_result   :
+                          es_csr_op     ? es_csr_rdata  :
+                          es_inst_jl    ? es_pc + 32'd4 :
                           (es_res_from_mem || es_mem_we) ? es_mem_addr :
                           es_alu_fast_result;
 
 // The previous-result bank samples mutually exclusive result classes.  This
 // removes the ALU carry chain and LVB RAM output from the same pre-register
 // mux while retaining a registered special-result lane for DIV/CSR/JAL RAWs.
-assign es_prev_special_data = es_is_mext ? mext_result  :
-                              es_csr_op  ? es_csr_rdata :
-                              es_inst_jl ? es_pc + 32'd4 : 32'b0;
+assign es_prev_special_data = es_inst_zext_h ? es_zext_h_result :
+                              es_inst_b_ext   ? b_ext_result_r :
+                              es_is_mext      ? mext_result  :
+                              es_csr_op       ? es_csr_rdata :
+                              es_inst_jl      ? es_pc + 32'd4 : 32'b0;
 
 // This interface now carries only a high-confidence predicted value.  DS
 // restricts it to an ordinary ALU consumer and captures it at the DS/EX edge.
@@ -696,19 +754,29 @@ wire    [ 4: 0]     es_rf_dest         ;
 wire    [31: 0]     es_rf_data         ;
 wire                es_blk_valid       ;
 wire es_mext_busy = es_is_div && !es_ready_go;
+// A zero-comparison branch immediately behind ANDI may capture the current
+// EX result directly at its DS/EX boundary.  Keep this marker narrow and
+// exclude scheduler/ROB instructions so the bypass represents the true older
+// in-order producer.
+wire es_andi_zero_branch_bypass_valid =
+    es_valid && !es_rob_valid_r && es_gpr_we &&
+    (es_einst[6:0] == 7'h13) && (es_einst[14:12] == 3'h7);
 
+// Slow B operations remain isolated from the wide EX->DS bypass.  ZEXT.H is a
+// shallow wiring operation and forwards like a normal one-cycle ALU result.
 assign es_fwd_valid     = {4{ es_valid && es_gpr_we && !es_res_from_mem_eff &&
-                              !es_is_mul && !es_mext_busy }};
+                              !es_is_mul && !es_mext_busy && !es_bext_slow }};
 assign es_rf_dest       = es_dest;
 assign es_rf_data       = es_exe_result;
-assign es_blk_valid     = es_valid && (es_res_from_mem_eff || es_is_mul || es_mext_busy);
+assign es_blk_valid     = es_valid && (es_res_from_mem_eff || es_is_mul ||
+                              es_mext_busy || es_bext_slow);
 
 // Dedicated early-shadow source.  Keep the exact LVB RAM read local to EX/MEM;
 // feeding it back into ID created an address -> RAMD64 -> allowin path.  Normal
 // ALU results still use this registered timing snapshot.
 assign es_shadow_valid = es_valid && es_gpr_we && !es_mext_busy &&
                          !redirect_pkt_valid && !ws_ex && !ws_mret &&
-                         !es_res_from_mem && !es_is_mext &&
+                         !es_res_from_mem && !es_is_mext && !es_inst_b_ext &&
                          !es_csr_op && !es_inst_jl;
 assign es_shadow_dest = es_dest;
 assign es_shadow_data = es_alu_fast_result;
@@ -717,6 +785,7 @@ assign es_shadow_data = es_alu_fast_result;
 // enters EX, so no load-result bypass is introduced.
 
 assign es_fwd_blk_bus = {
+    es_andi_zero_branch_bypass_valid,
     es_load_cache_hit,
     es_load_cache_data,
     es_valid && es_csr_we && !ws_ex && !ws_mret, // 54:54
@@ -868,6 +937,13 @@ reg [31:0] lvb_fill_data_r;
 reg        lvb_store_write_valid_r;
 reg [31:0] lvb_store_write_addr_r;
 reg [31:0] lvb_store_write_data_r;
+// One-entry committed-store forwarding packet.  Keeping byte enables makes
+// the bypass safe for partial stores: a load may use it only when every byte
+// it needs was written by the recorded store.
+reg        stlf_valid_r;
+reg [15:0] stlf_word_addr_r;
+reg [ 3:0] stlf_wstrb_r;
+reg [31:0] stlf_wdata_r;
 reg        es_lvb_lookup_req_valid_r;
 reg        es_lvb_lookup_table_valid_r;
 reg [10:0] es_lvb_lookup_tag_r;
@@ -890,6 +966,22 @@ wire es_lvb_store_write = data_sram_wen && es_inst_sw &&
 wire es_lvb_dram_lw = es_valid && es_res_from_mem && es_inst_lw &&
                       (es_mem_addr[31:18] == LVB_DRAM_ADDR_TAG) &&
                       (es_mem_addr[1:0] == 2'b00);
+wire [3:0] es_half_load_mask = es_mem_addr[1] ? 4'b1100 : 4'b0011;
+wire es_stlf_half_load = es_valid && es_res_from_mem &&
+                         (es_inst_lh || es_inst_lhu) &&
+                         (es_mem_addr[31:18] == LVB_DRAM_ADDR_TAG) &&
+                         (es_mem_addr[0] == 1'b0);
+wire es_stlf_half_hit = es_stlf_half_load && stlf_valid_r &&
+                        (stlf_word_addr_r == es_mem_addr[17:2]) &&
+                        ((stlf_wstrb_r & es_half_load_mask) ==
+                         es_half_load_mask);
+wire [15:0] es_stlf_half_data = es_mem_addr[1] ?
+                                stlf_wdata_r[31:16] :
+                                stlf_wdata_r[15:0];
+wire [31:0] es_stlf_load_data = es_inst_lhu ?
+                                {16'b0, es_stlf_half_data} :
+                                {{16{es_stlf_half_data[15]}},
+                                 es_stlf_half_data};
 // Capture ordering packets at the DS/EX edge, then compare only local EX
 // registers.  This removes three address comparators and their OR tree from
 // the FIFO/RF/LVB lookup path without changing the cycle in which a hit is
@@ -901,15 +993,6 @@ wire es_lvb_lookup_conflict_r =
      (es_lvb_registered_store_word_r == es_lvb_lookup_req_word_r)) ||
     (es_lvb_fill_conflict_valid_r &&
      (es_lvb_fill_conflict_word_r == es_lvb_lookup_req_word_r));
-// A full-word store invalidates the old table entry at its EX edge and writes
-// the registered replacement one edge later.  Forward that registered packet
-// to a load occupying EX in the write cycle, closing the otherwise unavoidable
-// one-cycle store->load miss window without using a live store-data path.
-// The registered store-forward special case saved very few cycles and added
-// an address compare plus a 32-bit mux in front of every LVB result.  The
-// table is still updated by the registered store packet; a load in the one
-// intervening cycle safely misses and uses the normal memory path.
-wire es_lvb_store_forward_hit = 1'b0;
 // Tag/data RAM outputs are captured at the existing DS/EX edge.  Exact tag
 // comparison is then local to EX registers, so the asynchronous register-file
 // read, address add and LVB tag RAM no longer also include a compare before
@@ -919,10 +1002,13 @@ wire es_lvb_lookup_hit_r = es_lvb_lookup_req_valid_r &&
                             es_lvb_lookup_table_valid_r &&
                             (es_lvb_lookup_tag_r == es_lvb_lookup_req_tag_r) &&
                             !es_lvb_lookup_conflict_r;
-assign es_lvb_hit = es_lvb_dram_lw &&
-                    (es_lvb_lookup_hit_r || es_lvb_store_forward_hit);
-assign es_lvb_data = es_lvb_store_forward_hit ? lvb_store_write_data_r :
-                                                es_lvb_lookup_data_r;
+// Reuse the registered LVB-result lane for store forwarding.  On a hit the
+// load skips the SRAM request and carries an already aligned/extended value to
+// MEM, so the optimization removes both the memory wait and the load-use block.
+assign es_lvb_hit = es_stlf_half_hit ||
+                    (es_lvb_dram_lw && es_lvb_lookup_hit_r);
+assign es_lvb_data = es_stlf_half_hit ? es_stlf_load_data :
+                                             es_lvb_lookup_data_r;
 assign es_res_from_mem_eff = es_res_from_mem && !es_lvb_hit;
 
 // Registered stride value predictor.  The query side performs only the same
@@ -1153,6 +1239,18 @@ always @(posedge clk) begin
     lvb_fill_data_r <= lvb_fill_data;
     lvb_store_write_addr_r <= es_mem_addr;
     lvb_store_write_data_r <= mem_rs2_value;
+    if (reset || ws_ex || ws_mret || redirect_pkt_valid) begin
+        stlf_valid_r <= 1'b0;
+        stlf_word_addr_r <= 16'b0;
+        stlf_wstrb_r <= 4'b0;
+        stlf_wdata_r <= 32'b0;
+    end else if (data_sram_wen &&
+                 (es_mem_addr[31:18] == LVB_DRAM_ADDR_TAG)) begin
+        stlf_valid_r <= 1'b1;
+        stlf_word_addr_r <= es_mem_addr[17:2];
+        stlf_wstrb_r <= data_sram_wstrb;
+        stlf_wdata_r <= data_sram_wdata;
+    end
     if (reset || ws_ex || ws_mret)
         lvb_fill_valid_r <= 1'b0;
     else

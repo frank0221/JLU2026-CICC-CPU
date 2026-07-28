@@ -195,6 +195,7 @@ $VerilatorArgs += @(
     (Join-Path $RepoRoot "src\core\regfile.v"),
     (Join-Path $RepoRoot "src\core\core_alu.v"),
     (Join-Path $RepoRoot "src\core\core_bht.v"),
+    (Join-Path $RepoRoot "src\core\core_b_ext.sv"),
     (Join-Path $RepoRoot "src\core\core_ps.v"),
     (Join-Path $RepoRoot "src\core\core_fs.v"),
     (Join-Path $RepoRoot "src\core\core_ds.v"),

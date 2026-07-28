@@ -11,7 +11,7 @@
     `define ES_TO_MS_BUS_WD     255  // +registered LVB hit/data
     `define MS_TO_WS_BUS_WD     224  // load data uses registered bank shadows
     `define WS_TO_RF_BUS_WD     41
-    `define ES_FWD_BLK_BUS_WD   89      // +1 cache hit +32-bit cached load data
+    `define ES_FWD_BLK_BUS_WD   90      // +1 ANDI->zero-branch bypass marker
     `define MS_FWD_BLK_BUS_WD   55      // +13 for pending CSR write {valid, addr}
 
     `define EX_IAM              32'h00 // Instruction address misaligned

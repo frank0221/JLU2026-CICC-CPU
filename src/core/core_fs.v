@@ -163,12 +163,11 @@ wire fs_hazard_use_rs1 = !fs_hazard_unsigned_zero &&
                            (fs_hazard_funct3 == 3'h1)) &&
                          !fs_hazard_system_no_rs1 &&
                          !fs_hazard_csr_imm;
-wire fs_hazard_op_rs2 = (fs_hazard_opcode == 7'h33) &&
-                        ((fs_hazard_funct7 == 7'h00) ||
-                         ((fs_hazard_funct7 == 7'h20) &&
-                          ((fs_hazard_funct3 == 3'h0) ||
-                           (fs_hazard_funct3 == 3'h5))) ||
-                         (fs_hazard_funct7 == 7'h01));
+// Every opcode=0x33 instruction is register-register.  Broadening this
+// predecode covers M and all enabled B-extension R-type operations while also
+// reducing the original funct7/funct3 hazard cone.  Illegal 0x33 encodings may
+// stall conservatively before taking EX_IILL, which is architecturally safe.
+wire fs_hazard_op_rs2 = (fs_hazard_opcode == 7'h33);
 // A relational branch against x0 never consumes rs2.  Carry the zero-branch
 // classification in the registered hazard metadata instead of reconstructing
 // opcode/funct3/rs2 in DS, where it otherwise enters every operand data bit.
@@ -388,6 +387,9 @@ assign fs_ex            = ps_ex && fs_valid;  // 异常仅在FS有效时才传�
 //-------------------------------------------------------------
 (* extract_enable = "no" *) reg [31:0] fs_inst_r;  // 指令寄存器：从IROM读出的指令锁存（禁用提取）
 
+wire [31:0] fs_inst_from_fr = fr_response_held ?
+                             fr_inst_hold : inst_sram_rdata;
+
 // The physical ROM remains enabled. If FR cannot advance when its response
 // arrives, capture that response once beside the held FR metadata.
 always @(posedge clk) begin
@@ -411,7 +413,7 @@ always @(posedge clk) begin
         fs_inst_r <= btic_inst[btic_lookup_idx];
     end else if (!reset && !redirect_pkt_valid && !fs_redirect_fire &&
                  !ws_ex && !ws_mret && if2_allowin && fr_valid) begin
-        fs_inst_r <= fr_response_held ? fr_inst_hold : inst_sram_rdata;
+        fs_inst_r <= fs_inst_from_fr;
     end
 end
 
@@ -420,17 +422,17 @@ assign fs_inst = fs_inst_r;  // 当前指令输出
 // 指令类型检测
 wire inst_jal_fs;  // JAL指令标志（UJ型跳转并链接）
 wire inst_b_type;  // B型条件分支指令标志
-assign inst_jal_fs = fs_valid && (fs_inst[6:0] == 7'b1101111);  // 检测JAL操作码（opcode=1101111）
-assign inst_b_type = fs_valid && (fs_inst[6:0] == 7'b1100011);  // 检测B-type操作码（opcode=1100011）
+assign inst_jal_fs = fs_valid && (fs_inst[6:0] == 7'b1101111);
+assign inst_b_type = fs_valid && (fs_inst[6:0] == 7'b1100011);
 
 // JALR检测用于RAS预测
-wire inst_jalr_fs  = fs_valid && (fs_inst[6:0] == 7'b1100111);  // 检测JALR操作码（opcode=1100111）
-wire [4:0] fs_rd   = fs_inst[11:7];   // 目标寄存器rd的索引（用于检测链接寄存器）
-wire [4:0] fs_rs1  = fs_inst[19:15];  // 源寄存器rs1的索引（用于检测返回指令）
+wire inst_jalr_fs  = fs_valid && (fs_inst[6:0] == 7'b1100111);
+wire [4:0] fs_rd   = fs_inst[11:7];
+wire [4:0] fs_rs1  = fs_inst[19:15];
 
 // RISC-V链接寄存器：x1（ra/返回地址）和x5（t0/备用链接寄存器）
-wire fs_rd_is_link  = (fs_rd  == 5'd1) || (fs_rd  == 5'd5);  // rd是否为链接寄存器
-wire fs_rs1_is_link = (fs_rs1 == 5'd1) || (fs_rs1 == 5'd5);  // rs1是否为链接寄存器
+wire fs_rd_is_link  = (fs_rd  == 5'd1) || (fs_rd  == 5'd5);
+wire fs_rs1_is_link = (fs_rs1 == 5'd1) || (fs_rs1 == 5'd5);
 
 // RAS出栈：JALR指令，rs1为链接寄存器，rd不是链接寄存器（函数返回）
 // 预测是组合逻辑立即给出；实际栈操作只接受EX确认后的提交包。

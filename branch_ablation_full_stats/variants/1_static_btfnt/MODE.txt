@@ -1,0 +1,2 @@
+BR_PRED_MODE=1
+静态 BTFNT

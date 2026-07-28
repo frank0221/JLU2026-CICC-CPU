@@ -1,0 +1,2 @@
+BR_PRED_MODE=2
+仅 GShare

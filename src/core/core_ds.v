@@ -190,6 +190,20 @@ wire    [ 2:0]       ds_consumer_class;
 wire                 is_mext        ;
 wire    [ 2:0]       mext_op        ;
 wire    [31:0]       br_b_target    ;
+// B-extension decode is local to DS only for legality, hazard metadata checks
+// and immediate-shift selection.  No B control bits are added to DS_TO_ES_BUS;
+// EX re-decodes the already registered ds_einst field.
+wire    [33:0]       ds_bext_op;
+wire                 ds_inst_b_ext;
+wire                 ds_bext_use_rs2;
+wire                 ds_bext_use_shamt;
+core_b_ext_decode u_ds_bext_decode(
+    .inst      (ds_inst),
+    .op        (ds_bext_op),
+    .valid     (ds_inst_b_ext),
+    .use_rs2   (ds_bext_use_rs2),
+    .use_shamt (ds_bext_use_shamt)
+);
 wire                 late_load_rs1;
 wire                 late_load_rs2;
 wire                 direct_mul_load_rs1;
@@ -324,7 +338,11 @@ assign ds_m2_lw_br_rs2_shadow = m2_lw_branch_hazard_rs2;
 // behavior while cutting class -> mux -> address-adder from the DS/EX path.
 wire timing_addr_early_match;
 wire [31:0] timing_mem_rs1_value;
-assign ds_mem_addr_pre = timing_mem_rs1_value + {{20{imm[11]}}, imm};
+// This value is consumed architecturally only by load/store operations.
+// Opcode bit 5 directly distinguishes their I/S immediate formats, avoiding
+// the full instruction-class decoder and generic immediate mux in this cone.
+wire [11:0] mem_imm = ds_inst[5] ? imm_s : imm_i;
+assign ds_mem_addr_pre = timing_mem_rs1_value + {{20{mem_imm[11]}}, mem_imm};
 // Branch operands are selected here, but the comparison itself is performed
 // from the registered operands in EX.  Keeping this payload bit constant
 // removes the register-file/decode -> compare -> ID/EX critical path without
@@ -356,6 +374,7 @@ wire                  es_blk_valid       ;
 wire                  es_load_blk_valid  ;
 wire                  es_load_cache_hit  ;
 wire    [31:0]        es_load_cache_data ;
+wire                  es_andi_zero_branch_bypass_valid;
 wire                  use_rs1            ;
 wire                  use_rs2            ;
 wire                  decoded_use_rs1    ;
@@ -445,6 +464,7 @@ wire ds_is_mul = is_mext && !mext_op[2];
 // memory/CSR or occupy MEXT remains on the original in-order path.
 assign ds_sched_eligible = ds_valid && gpr_we && !res_from_mem && !mem_we &&
                            !csr_op && !inst_jl && !inst_b_type && !is_mext &&
+                           !ds_inst_b_ext &&
                            (dest != 5'b0) && !ds_ex && !inst_mret &&
                            !inst_ecall && !inst_ebreak;
 assign ds_sched_control = inst_jl || inst_b_type;
@@ -498,7 +518,7 @@ wire direct_mul_load_hazard = 1'b0;
 // The value is captured by the DS/EX register before reaching the ALU; branch,
 // address, store, CSR and MEXT cones remain structurally disconnected.
 wire lvp_alu_consumer = (ds_consumer_class == DS_CONSUMER_NORMAL) &&
-                        !is_mext;
+                        !is_mext && !ds_inst_b_ext;
 wire lvp_cache_rs1 = es_load_cache_hit && lvp_alu_consumer &&
                      es_hazard_rs1;
 wire lvp_cache_rs2 = es_load_cache_hit && lvp_alu_consumer &&
@@ -519,6 +539,10 @@ wire mul_local_operand_wait = ds_is_mul &&
 // value through a new MS -> EX combinational path.  Hold these consumers for
 // one cycle so the registered MS result is captured into ds_to_es_bus_r.
 wire equality_branch = (ds_consumer_class == DS_CONSUMER_EQ_BRANCH);
+wire equality_zero_branch = equality_branch && (rs2 == 5'b0);
+wire andi_zero_branch_bypass =
+    equality_zero_branch && es_andi_zero_branch_bypass_valid &&
+    es_hazard_rs1 && (es_fwd_valid == 4'b1111);
 wire timing_sensitive_consumer =
     (ds_consumer_class == DS_CONSUMER_REL_BRANCH) ||
     (ds_consumer_class == DS_CONSUMER_JALR) ||
@@ -609,9 +633,12 @@ wire store_data_es_wait = mem_we && es_hazard_rs2 && (|es_fwd_valid);
 
 // Equality branches deliberately wait on M2 as well.  This keeps the branch
 // operand mux independent of the M2 forwarding network.
+wire equality_branch_es_wait =
+    ((|es_fwd_valid) || es_blk_valid) &&
+    (es_hazard_rs1 || es_hazard_rs2) &&
+    !andi_zero_branch_bypass;
 wire equality_branch_wait = equality_branch &&
-    (((((|es_fwd_valid) || es_blk_valid) &&
-       (es_hazard_rs1 || es_hazard_rs2))) ||
+    (equality_branch_es_wait ||
      (ms_blk_valid && (ms_unresolved_rs1 || ms_unresolved_rs2)) ||
      (((|m2_fwd_valid) || m2_blk_valid) &&
       (m2_hazard_rs1 || m2_hazard_rs2)) ||
@@ -984,9 +1011,11 @@ assign decoded_use_rs1  = !decoded_unsigned_zero &&
                           ~(inst_jal | inst_lui | inst_auipc | inst_fence_i | inst_ecall |
                             inst_ebreak | inst_mret | inst_wfi | inst_csrrwi | inst_csrrsi |
                             inst_csrrci);
-assign decoded_use_rs2  = inst_add | inst_sub | inst_slt | inst_sltu | inst_and | inst_or |
-                          inst_xor | inst_sll | inst_srl | inst_sra | inst_sb | inst_sh |
-                          inst_sw | inst_beq | inst_bne | decoded_rel_branch | is_mext;
+// Keep this exactly aligned with FS hazard metadata.  All opcode=0x33
+// instructions consume rs2; immediate B operations remain opcode=0x13 and do
+// not create a false rs2 dependency.
+assign decoded_use_rs2  = opcode_d[7'h33] | inst_sb | inst_sh | inst_sw |
+                          inst_beq | inst_bne | decoded_rel_branch;
 assign use_rs1          = ds_meta_use_rs1;
 assign use_rs2          = ds_meta_use_rs2;
 wire [2:0] decoded_consumer_class =
@@ -1018,7 +1047,8 @@ assign rs2_is_imm       = inst_addi | inst_slti | inst_sltiu | inst_andi | inst_
                           inst_lw | inst_lh | inst_lhu | inst_lb | inst_lbu | inst_sw | inst_sh |
                           inst_sb;
 assign rs2_is_zero      = inst_lui;
-assign rs2_is_shamt     = inst_slli | inst_srli | inst_srai;
+assign rs2_is_shamt     = inst_slli | inst_srli | inst_srai |
+                          ds_bext_use_shamt;
 assign rs2_is_pc        = inst_auipc | inst_jal | inst_jalr;
 assign res_from_mem     = inst_lw | inst_lh | inst_lhu | inst_lb | inst_lbu;
 assign gpr_we           = ~(inst_beq | inst_bne | inst_blt | inst_bltu | inst_bge | inst_bgeu |
@@ -1056,6 +1086,7 @@ wire    [  31: 0]     es_rf_data         ;
 // wire                  es_blk_valid       ;
 
 assign {
+    es_andi_zero_branch_bypass_valid,
     es_load_cache_hit,
     es_load_cache_data,
     es_csr_pending,       // 54:54
@@ -1193,6 +1224,7 @@ assign ds_lvb_lookup_addr = timing_rf_rs1_value +
 assign ds_lvb_lookup_query_addr = ds_lvb_query_addr_isolated;
 
 assign equality_rs1_value =
+    andi_zero_branch_bypass ? es_rf_data :
     ((ms_fwd_valid == 4'b1111) && (ms_rf_dest == rs1) && (rs1 != 5'b0)) ? ms_rf_data :
     ((rf_we == 4'b1111) && (rf_waddr == rs1) && (rs1 != 5'b0)) ? rf_wdata : rf_rdata1;
 assign equality_rs2_value =
@@ -1254,7 +1286,8 @@ assign ileg_inst = ~(inst_add | inst_addi | inst_sub | inst_slt | inst_sltu |
                      inst_lh | inst_lhu | inst_lb | inst_lbu | inst_sw | inst_sh |
                      inst_sb | inst_csrrw | inst_csrrwi | inst_csrrs | inst_csrrsi |
                      inst_csrrc | inst_csrrci | inst_fence | inst_fence_i |
-                     inst_ecall | inst_ebreak | inst_mret | inst_wfi | is_mext);
+                     inst_ecall | inst_ebreak | inst_mret | inst_wfi | is_mext |
+                     ds_inst_b_ext);
 
 // wire                  ds_ex              ;
 // wire    [  31: 0]     ds_excode          ;

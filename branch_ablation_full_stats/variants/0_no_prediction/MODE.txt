@@ -1,0 +1,2 @@
+BR_PRED_MODE=0
+无预测

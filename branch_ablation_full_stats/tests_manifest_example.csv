@@ -1,0 +1,2 @@
+test,irom,dram,expect_display,stop_led
+demo,.\demo\irom-v2.coe,.\demo\dram.coe,0x378,
