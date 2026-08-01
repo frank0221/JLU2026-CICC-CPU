@@ -590,7 +590,8 @@ always @(posedge clk) begin
         if (ds_to_es_valid && es_allowin)
             cnt_inst <= cnt_inst + 1;
         if (ds_valid && !ds_ready_go) begin
-            if (es_blk_valid && (es_hazard_rs1 || es_hazard_rs2))
+            if ((es_blk_valid && (es_hazard_rs1 || es_hazard_rs2)) ||
+                (ms_blk_valid && (ms_hazard_rs1 || ms_hazard_rs2)))
                 cnt_stall_load_use <= cnt_stall_load_use + 1;
             else if (csr_hazard)
                 cnt_stall_csr <= cnt_stall_csr + 1;

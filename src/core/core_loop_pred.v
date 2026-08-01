@@ -23,8 +23,8 @@ module loop_predictor(
     input                upd_is_backward // backward branch (target < pc)
 );
 
-    localparam ENTRIES = 16;
-    localparam IDX_W   = 4;
+    localparam ENTRIES = 64;
+    localparam IDX_W   = 6;
     localparam TAG_W   = 8;
     localparam CNT_W   = 12;  // max trip count = 4095
     
