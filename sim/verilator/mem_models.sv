@@ -1,10 +1,8 @@
 `timescale 1ns / 1ps
 
-module IROM_BRAM(
-    input  logic        clka,
-    input  logic        ena,
-    input  logic [11:0] addra,
-    output logic [31:0] douta
+module IROM(
+    input  logic [11:0] a,
+    output logic [31:0] spo
 );
     logic [31:0] mem [0:4095];
     string image_path;
@@ -23,37 +21,28 @@ module IROM_BRAM(
         end
     end
 
-    always_ff @(posedge clka) begin
-        if (ena)
-            douta <= mem[addra];
-    end
+    assign spo = mem[a];
 endmodule
 
-module dram_bank_model #(
-    parameter integer BANK_ID = 0
-) (
+module DRAM_BRAM(
     input  logic        clka,
     input  logic [ 3:0] wea,
-    input  logic [14:0] addra,
+    input  logic [15:0] addra,
     input  logic [31:0] dina,
     output logic [31:0] douta
 );
-    logic [31:0] mem [0:32767];
-    logic [31:0] image [0:65535];
+    logic [31:0] mem [0:65535];
     string image_path;
     integer i;
 
     initial begin
-        for (i = 0; i < 32768; i = i + 1)
+        for (i = 0; i < 65536; i = i + 1) begin
             mem[i] = 32'b0;
-        for (i = 0; i < 65536; i = i + 1)
-            image[i] = 32'b0;
+        end
 
         if ($value$plusargs("dram=%s", image_path)) begin
-            $display("[verilator] load DRAM bank %0d: %s", BANK_ID, image_path);
-            $readmemh(image_path, image);
-            for (i = 0; i < 32768; i = i + 1)
-                mem[i] = image[(i << 1) + BANK_ID];
+            $display("[verilator] load DRAM: %s", image_path);
+            $readmemh(image_path, mem);
         end else begin
             $display("[verilator] no +dram=<hex> image supplied; DRAM is zero-filled");
         end
@@ -70,28 +59,4 @@ module dram_bank_model #(
     always_ff @(posedge clka) begin
         douta <= douta_r;
     end
-endmodule
-
-module DRAM_BANK0(
-    input  logic        clka,
-    input  logic [ 3:0] wea,
-    input  logic [14:0] addra,
-    input  logic [31:0] dina,
-    output logic [31:0] douta
-);
-    dram_bank_model #(.BANK_ID(0)) bank (
-        .clka(clka), .wea(wea), .addra(addra), .dina(dina), .douta(douta)
-    );
-endmodule
-
-module DRAM_BANK1(
-    input  logic        clka,
-    input  logic [ 3:0] wea,
-    input  logic [14:0] addra,
-    input  logic [31:0] dina,
-    output logic [31:0] douta
-);
-    dram_bank_model #(.BANK_ID(1)) bank (
-        .clka(clka), .wea(wea), .addra(addra), .dina(dina), .douta(douta)
-    );
 endmodule

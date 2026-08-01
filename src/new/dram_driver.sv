@@ -1,51 +1,38 @@
 `timescale 1ns / 1ps
 //////////////////////////////////////////////////////////////////////////////////
 // Module Name: dram_driver
-// Description: Interleaved DRAM using two 32Kx32 Block Memory Generator IPs.
-//              Both banks read in parallel; writes select one bank by word bit 0.
+// Description: DRAM driver using Block Memory Generator IP (DRAM_BRAM)
+//              with native 4-bit byte write enable.
 //              Synchronous read: data available on the NEXT clock cycle.
 //////////////////////////////////////////////////////////////////////////////////
 
 module dram_driver(
-	input  logic         clk				,
+    input  logic         clk				,
 
     input  logic [17:0]  perip_addr			,
     input  logic [31:0]  perip_wdata		,
 	input  logic [3:0]	 perip_wstrb		,
     input  logic         dram_wen           ,
-    output logic [31:0]  bank0_rdata,
-    output logic [31:0]  bank1_rdata
+    output logic [31:0]  perip_rdata		
 );
-    logic [15:0] word_addr;
-    logic [14:0] bank_addr;
-    logic [ 3:0] bank0_wea;
-    logic [ 3:0] bank1_wea;
+    logic [15:0] dram_addr;
+    logic [ 3:0] wea;
     logic [31:0] dina;
 
-    assign word_addr = perip_addr[17:2];
-    assign bank_addr = word_addr[15:1];
-    assign bank0_wea = {4{dram_wen && !word_addr[0]}} & perip_wstrb;
-    assign bank1_wea = {4{dram_wen &&  word_addr[0]}} & perip_wstrb;
+    assign dram_addr = perip_addr[17:2];
+    assign wea  = {4{dram_wen}} & perip_wstrb;
     assign dina = perip_wdata;
 
     //-------------------------------------------------------------
-    // Each 32Kx32 bank maps one RAMB36 depth per bit, avoiding the internal
-    // 64K depth-expansion output mux on the BRAM-to-shadow path.
+    // Block Memory Generator IP instance
+    // Single Port RAM, 65536x32, byte write enable, coe init
     //-------------------------------------------------------------
-    DRAM_BANK0 Mem_DRAM_Bank0 (
+    DRAM_BRAM Mem_DRAM (
         .clka   (clk),
-        .wea    (bank0_wea),
-        .addra  (bank_addr),
+        .wea    (wea),
+        .addra  (dram_addr),
         .dina   (dina),
-        .douta  (bank0_rdata)
-    );
-
-    DRAM_BANK1 Mem_DRAM_Bank1 (
-        .clka   (clk),
-        .wea    (bank1_wea),
-        .addra  (bank_addr),
-        .dina   (dina),
-        .douta  (bank1_rdata)
+        .douta  (perip_rdata)
     );
 
 endmodule

@@ -3,7 +3,6 @@ module alu(
   input  [31:0] alu_src1,
   input  [31:0] alu_src2,
   output [31:0] alu_result,
-  output [31:0] alu_add_sub_result,
   output        overflow
 );
 
@@ -78,7 +77,7 @@ assign sr64_result = {{32{op_sra & alu_src1[31]}}, alu_src1[31:0]} >> alu_src2[4
 
 assign sr_result   = sr64_result[31:0];
 
-// Keep the proven one-hot mask-and-OR implementation for the general result.
+// final result mux
 assign alu_result = ({32{op_add|op_sub}} & add_sub_result)
                   | ({32{op_slt       }} & slt_result)
                   | ({32{op_sltu      }} & sltu_result)
@@ -87,10 +86,6 @@ assign alu_result = ({32{op_add|op_sub}} & add_sub_result)
                   | ({32{op_xor       }} & xor_result)
                   | ({32{op_sll       }} & sll_result)
                   | ({32{op_srl|op_sra}} & sr_result);
-
-// Direct carry-chain result for ADD/ADDI/SUB consumers.  This is the same
-// adder, not a duplicate unit; EX can bypass the general result OR tree.
-assign alu_add_sub_result = add_sub_result;
 
 wire overflow_add;
 assign overflow_add = op_add && ((~alu_src1[31] && ~alu_src2[31] && adder_result[31]) || (alu_src1[31] && alu_src2[31] && ~adder_result[31]));

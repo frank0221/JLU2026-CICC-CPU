@@ -113,20 +113,22 @@ module perip_bridge(
         .perip_rdata		(cnt_rdata)
     );
 
-    // Register the already-selected read value.  Retiming a full address and
-    // decoding it again after the register creates a long MMIO-to-MEM path.
-    logic [31:0] perip_rdata_r;
+    // MMIO reads are registered to match CPU MEM-stage timing.
+    logic [31:0] perip_addr_r;  // address from previous cycle
+    logic [31:0] mmio_rdata_r;  // MMIO read data registered
+    logic [31:0] cnt_rdata_r;   // counter read data registered
 
     always_ff @(posedge clk) begin
-        if (rst)
-            perip_rdata_r <= 32'b0;
-        else if (perip_addr == CNT_ADDR)
-            perip_rdata_r <= cnt_rdata;
-        else
-            perip_rdata_r <= mmio_rdata;
+        perip_addr_r    <= perip_addr;
+        mmio_rdata_r    <= mmio_rdata;
+        cnt_rdata_r     <= cnt_rdata;
     end
 
-    assign perip_rdata = perip_rdata_r;
+    assign perip_rdata = {32{perip_addr_r == SW0_ADDR}} & mmio_rdata_r |
+                         {32{perip_addr_r == SW1_ADDR}} & mmio_rdata_r |
+                         {32{perip_addr_r == KEY_ADDR}} & mmio_rdata_r |
+                         {32{perip_addr_r == SEG_ADDR}} & mmio_rdata_r |
+                         {32{perip_addr_r == CNT_ADDR}} & cnt_rdata_r;
     
     assign virtual_led_output = LED;
     assign virtual_seg_output = seg_output;

@@ -3,43 +3,19 @@ param(
     [string]$Dram = "",
     [Int64]$Cycles = 2000000,
     [string]$VerilatorPath = "",
-    [string]$BuildDir = "",
     [string]$StopLed = "",
-    [double]$CpuMHz = 200.0,
-    [double]$CounterMHz = 50.0,
-    [UInt64]$CntTicks = 0,
+    [UInt64]$CntTicks = 1,
     [int]$CounterDiv = 49999,
-    [switch]$ShowBranchAccuracy,
     [switch]$TraceMmio,
     [switch]$TraceCsr,
-    [switch]$TraceFetch,
-    [switch]$TraceCommit,
     [switch]$Trace
 )
 
 $ErrorActionPreference = "Stop"
 
-if ($CpuMHz -le 0) {
-    throw "CpuMHz must be greater than zero"
-}
-if ($CounterMHz -le 0) {
-    throw "CounterMHz must be greater than zero"
-}
-
-$CpuHz = [UInt64]([Math]::Round($CpuMHz * 1000000.0))
-$CounterHz = [UInt64]([Math]::Round($CounterMHz * 1000000.0))
-if ($CpuHz -eq 0 -or $CounterHz -eq 0) {
-    throw "Clock frequency is too small after conversion to Hz"
-}
-
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..\..")).Path
-if ([string]::IsNullOrWhiteSpace($BuildDir)) {
-    $BuildDir = Join-Path $ScriptDir "obj_dir"
-} elseif (-not [System.IO.Path]::IsPathRooted($BuildDir)) {
-    $BuildDir = Join-Path $RepoRoot $BuildDir
-}
-$BuildDir = [System.IO.Path]::GetFullPath($BuildDir)
+$BuildDir = Join-Path $ScriptDir "obj_dir"
 
 New-Item -ItemType Directory -Force -Path $BuildDir | Out-Null
 
@@ -195,7 +171,6 @@ $VerilatorArgs += @(
     (Join-Path $RepoRoot "src\core\regfile.v"),
     (Join-Path $RepoRoot "src\core\core_alu.v"),
     (Join-Path $RepoRoot "src\core\core_bht.v"),
-    (Join-Path $RepoRoot "src\core\core_b_ext.sv"),
     (Join-Path $RepoRoot "src\core\core_ps.v"),
     (Join-Path $RepoRoot "src\core\core_fs.v"),
     (Join-Path $RepoRoot "src\core\core_ds.v"),
@@ -275,8 +250,6 @@ $RunArgs = @(
     "+irom=$(Convert-ToSimPath $IromHex)",
     "+dram=$(Convert-ToSimPath $DramHex)",
     "+cycles=$Cycles",
-    "+cpu-hz=$CpuHz",
-    "+counter-hz=$CounterHz",
     "+cnt-ticks=$CntTicks",
     "+counter-div=$CounterDiv"
 )
@@ -285,15 +258,6 @@ if ($TraceMmio) {
 }
 if ($TraceCsr) {
     $RunArgs += "+trace_csr"
-}
-if ($TraceFetch) {
-    $RunArgs += "+trace_fetch"
-}
-if ($TraceCommit) {
-    $RunArgs += "+trace_commit"
-}
-if ($ShowBranchAccuracy) {
-    $RunArgs += "+show-branch-accuracy=1"
 }
 if (-not [string]::IsNullOrWhiteSpace($StopLed)) {
     $RunArgs += "+stop-led=$StopLed"
