@@ -3,7 +3,7 @@ param(
     [string]$Dram = "",
     [Int64]$Cycles = 2000000,
     [string]$VerilatorPath = "",
-    [string]$StopLed = "",
+    [string]$StopLed = "0xc0de0002",
     [UInt64]$CntTicks = 1,
     [int]$CounterDiv = 49999,
     [switch]$TraceMmio,
