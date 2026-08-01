@@ -227,7 +227,7 @@ assign es_alu_rs2      =  es_rs2_is_imm   ? {{20{es_imm[11]}}, es_imm[11:0]} :
                           es_rs2_value;
 
 //-------------------------------------------------------------
-// M-extension: Multiplier (3-cycle: input-reg + DSP48*PREG + select)
+// M-extension: Multiplier (2-cycle: operand-reg + DSP48 product)
 //-------------------------------------------------------------
 wire [32:0] mul_a_comb = (es_mext_op == 3'h3) ? {1'b0, es_rs1_value}
                                                : {es_rs1_value[31], es_rs1_value};
@@ -236,31 +236,26 @@ wire [32:0] mul_b_comb = (es_mext_op == 3'h3 || es_mext_op == 3'h2)
                         : {es_rs2_value[31], es_rs2_value};
 
 reg signed [32:0] mul_a_r, mul_b_r;
-reg        [63:0] mul_prod_r;
-reg               mul_is_low_r, mul_is_low_r2;
-reg  [1:0]        mul_stage;
+reg               mul_is_low_r;
+reg               mul_stage;
 
 wire signed [65:0] mul_prod_p = mul_a_r * mul_b_r;
 
 always @(posedge clk) begin
     if (reset || ws_ex || ws_mret) begin
-        mul_stage <= 0;
-    end else if (mul_stage == 0 && es_valid && es_is_mul) begin
+        mul_stage <= 1'b0;
+    end else if (mul_stage == 1'b0 && es_valid && es_is_mul) begin
         mul_a_r      <= $signed(mul_a_comb);
         mul_b_r      <= $signed(mul_b_comb);
         mul_is_low_r <= (es_mext_op == 3'h0);
-        mul_stage    <= 1;
-    end else if (mul_stage == 1) begin
-        mul_prod_r    <= mul_prod_p[63:0];
-        mul_is_low_r2 <= mul_is_low_r;
-        mul_stage     <= 2;
-    end else if (mul_stage == 2 && ms_allowin) begin
-        mul_stage <= 0;
+        mul_stage    <= 1'b1;
+    end else if (mul_stage == 1'b1 && ms_allowin) begin
+        mul_stage    <= 1'b0;
     end
 end
 
-assign mul_done_r = (mul_stage == 2);
-wire [31:0] mul_result = mul_is_low_r2 ? mul_prod_r[31:0] : mul_prod_r[63:32];
+assign mul_done_r = (mul_stage == 1'b1);
+wire [31:0] mul_result = mul_is_low_r ? mul_prod_p[31:0] : mul_prod_p[63:32];
 
 //-------------------------------------------------------------
 // M-extension: Divider (33 cycles iterative restoring)
