@@ -193,11 +193,17 @@ int main(int argc, char **argv) {
         if (seg != last_seg) {
             last_seg = seg;
         }
-        if (stop_on_led && led == stop_led) {
-            std::printf("[sim] stop-led matched 0x%08x at cycle %llu\n",
-                        led,
-                        static_cast<unsigned long long>(cycle));
-            break;
+        static int stop_countdown = -1;
+        if (stop_on_led && led == stop_led && stop_countdown < 0) {
+            stop_countdown = 20; // Wait 20 cycles for SEG dynamic multiplexer to complete full scan
+        }
+        if (stop_countdown > 0) {
+            if (--stop_countdown == 0) {
+                std::printf("[sim] stop-led matched 0x%08x at cycle %llu\n",
+                            led,
+                            static_cast<unsigned long long>(cycle));
+                break;
+            }
         }
     }
 
