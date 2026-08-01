@@ -26,7 +26,10 @@ module id_stage(
     input      [`MS_FWD_BLK_BUS_WD -1:0]     ms_fwd_blk_bus      ,
     //to rf: for write back
     input      [`WS_TO_RF_BUS_WD -1:0]       ws_to_rf_bus        ,
-    input      [`WS_TO_CSR_BUS_WD -1:0]      ws_to_csr_bus
+    input      [`WS_TO_CSR_BUS_WD -1:0]      ws_to_csr_bus       ,
+    // ID-stage early branch resolution (1-cycle penalty)
+    output                                   ds_b_mispredict     ,
+    output     [  31: 0]                     ds_b_correct_pc
                 );
 //-------------------------------------------------------------
 // pipeline
@@ -107,6 +110,7 @@ assign {
 
 // to es — expanded for branch-in-EXE + prediction + RAS + M-ext
 assign ds_to_es_bus                 = {
+    ds_b_mispredict,                                                //421 (ID mispredict flag)
     is_mext      ,                                                  //420 (M-extension flag)
     mext_op      ,                                                  //419:417 (M-ext funct3)
     ds_ras_predicted,                                               //416 (RAS prediction)
@@ -509,10 +513,26 @@ assign rs2_value        =
     ((rf_we == 4'b1111) && (rf_waddr  == rs2) && (rs2 != 5'b0)) ? rf_wdata :rf_rdata2;
 
 //-------------------------------------------------------------
-// branch and jump — MOVED TO EXE STAGE
-// DS no longer computes branch comparison.
-// Branch type signals and imm_j are passed to EXE via ds_to_es_bus.
+// ID-stage early branch resolution (1-cycle penalty)
 //-------------------------------------------------------------
+wire ds_beq_judge  = (rs1_value == rs2_value);
+wire ds_blt_judge  = ($signed(rs1_value) < $signed(rs2_value));
+wire ds_bltu_judge = (rs1_value < rs2_value);
+
+wire ds_actual_taken = (
+    (inst_beq  & ds_beq_judge)   |
+    (inst_bne  & !ds_beq_judge)  |
+    (inst_blt  & ds_blt_judge)   |
+    (inst_bltu & ds_bltu_judge)  |
+    (inst_bge  & !ds_blt_judge)  |
+    (inst_bgeu & !ds_bltu_judge)
+);
+
+wire ds_is_branch        = inst_beq | inst_bne | inst_blt | inst_bge | inst_bltu | inst_bgeu;
+wire ds_predicted_taken = ~fw_or_bw; // 1=predict NOT taken, 0=predict TAKEN
+
+assign ds_b_mispredict  = ds_valid && ds_ready_go && ds_is_branch && (ds_actual_taken != ds_predicted_taken);
+assign ds_b_correct_pc  = fw_or_bw ? br_b_target : (ds_pc + 32'd4);
 //-------------------------------------------------------------
 // regfile
 //-------------------------------------------------------------

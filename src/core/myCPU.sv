@@ -59,6 +59,9 @@ wire [31:0]                          loop_upd_pc        ;
 wire                                 loop_upd_is_backward;
 wire                                 es_b_mispredict    ;
 wire [31:0]                          es_b_correct_pc    ;
+wire                                 ds_b_mispredict    ;
+wire [31:0]                          ds_b_correct_pc    ;
+
 wire [31:0] pc_next;
 wire        inst_b_type;
 wire        inst_jal_fs;
@@ -132,7 +135,9 @@ pre_if_stage pre_if_stage(
     .inst_jal_fs(inst_jal_fs),
     .new_pc(pc_next),
     .inst_jalr_ras(inst_jalr_ras),
-    // B-type mispredict combinational bypass from EXE
+    // B-type mispredict combinational bypass (ID: 1-cycle, EXE: 2-cycle)
+    .ds_b_mispredict (ds_b_mispredict ),
+    .ds_b_correct_pc (ds_b_correct_pc ),
     .es_b_mispredict (es_b_mispredict ),
     .es_b_correct_pc (es_b_correct_pc )
 );
@@ -169,7 +174,8 @@ if_stage if_stage(
     // Loop predictor update from EXE
     .loop_upd_pc         (loop_upd_pc         ),
     .loop_upd_is_backward(loop_upd_is_backward),
-    // B-type mispredict from EXE
+    // B-type mispredict bypass
+    .ds_b_mispredict (ds_b_mispredict ),
     .es_b_mispredict (es_b_mispredict )
 );
 wire flush;
@@ -200,7 +206,10 @@ id_stage id_stage(
     .ms_fwd_blk_bus (ms_fwd_blk_bus ),
     //to rf: for write back
     .ws_to_rf_bus   (ws_to_rf_bus   ),
-    .ws_to_csr_bus  (ws_to_csr_bus  )
+    .ws_to_csr_bus  (ws_to_csr_bus  ),
+    // ID-stage early branch resolution
+    .ds_b_mispredict (ds_b_mispredict ),
+    .ds_b_correct_pc (ds_b_correct_pc )
 );
 // EXE stage
 exe_stage exe_stage(

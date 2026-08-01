@@ -30,7 +30,8 @@ module if_stage(
     // Loop predictor update from EXE
     input      [  31: 0]     loop_upd_pc         ,
     input                    loop_upd_is_backward,
-    // B-type mispredict from EXE (combinational, 2-cycle penalty)
+    // B-type mispredict bypass (ds_b_mispredict: 1-cycle, es_b_mispredict: 2-cycle)
+    input                    ds_b_mispredict     ,
     input                    es_b_mispredict
 );
 
@@ -86,15 +87,15 @@ wire                  fs_ready_go        ;
 // Pipeline handshake
 //-------------------------------------------------------------
 assign fs_ready_go      = !br_stall;
-assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall || es_b_mispredict;
-assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret && !es_b_mispredict;
+assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall || es_b_mispredict || ds_b_mispredict;
+assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret && !es_b_mispredict && !ds_b_mispredict;
 
 always @(posedge clk) begin
     if (reset) begin
         fs_valid <= 1'b0;
     end else if (br_stall) begin
         fs_valid <= 1'b0;  // JALR redirect: flush FS (3-cycle path)
-    end else if (es_b_mispredict) begin
+    end else if (es_b_mispredict || ds_b_mispredict) begin
         // B-type mispredict: FS stays valid!
         // PS already driving correct PC to IROM this cycle (combinational bypass)
         // At this posedge, IROM is outputting the correct instruction
@@ -104,7 +105,7 @@ always @(posedge clk) begin
     end
 
     // Latch IROM data: normal path OR B-type mispredict path
-    if (es_b_mispredict) begin
+    if (es_b_mispredict || ds_b_mispredict) begin
         ps_to_fs_bus_r <= ps_to_fs_bus;
     end else if (!br_stall && ps_to_fs_valid && fs_allowin) begin
         ps_to_fs_bus_r <= ps_to_fs_bus;
