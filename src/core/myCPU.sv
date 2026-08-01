@@ -176,50 +176,14 @@ wire                                 bht_update_en      ;
 wire [7:0]                           bht_update_idx     ;
 wire [31:0]                          bht_update_pc      ;
 wire                                 bht_update_taken   ;
-wire                                 chooser_update_local_pred;
-wire                                 chooser_update_gshare_pred;
-wire                                 ras_commit_valid;
-wire                                 ras_commit_push;
-wire                                 ras_commit_pop;
-wire [31:0]                          ras_commit_data;
-wire                                 lvb_fill_valid;
-wire [31:0]                          lvb_fill_addr;
-wire [31:0]                          lvb_fill_data;
-wire                                 lvp_train_valid;
-wire [31:0]                          lvp_train_pc;
-wire [31:0]                          lvp_train_data;
-wire                                 lvp_replay_valid;
-wire [31:0]                          lvp_replay_target;
-wire                                 m2_lw_fast_valid;
-wire [31:0]                          m2_lw_fast_data;
-wire [31:0]                          m2_lvp_verify_data;
-wire                                 m1_lw_fast_valid;
-wire                                 m1_lw_registered_valid;
-wire [31:0]                          m1_lw_fast_data;
-wire                                 m1_dram_bank_sel;
-wire                                 m1_dram_load_valid;
-wire                                 m1_aligned_lw_valid;
-wire [31:0]                          m1_load_addr;
-wire                                 ds_lvb_lookup_valid;
-wire [31:0]                          ds_lvb_lookup_addr;
-wire [17:0]                          ds_lvb_lookup_query_addr;
-wire        fs_redirect_valid;
-wire [31:0] fs_redirect_target;
-wire [31:0] fs_redirect_seq_pc;
-wire        fs_redirect_btic_hit;
-wire        btb_update_en;
-wire [31:0] btb_update_pc;
-wire [31:0] btb_update_target;
-wire [1:0]  btb_update_kind;
-wire        btb_update_backward;
-wire        btb_lookup_cond_taken;
-wire        btb_lookup_cond_strong;
-wire [7:0]  btb_lookup_bht_idx;
-wire        btb_lookup_ras_valid;
-wire [31:0] btb_lookup_ras_target;
-wire        btb_spec_update_en;
-wire        redirect_pkt_valid;
-wire [31:0] redirect_pkt_target;
+wire [31:0]                          loop_upd_pc        ;
+wire                                 loop_upd_is_backward;
+wire                                 es_b_mispredict    ;
+wire [31:0]                          es_b_correct_pc    ;
+wire [31:0] pc_next;
+wire        inst_b_type;
+wire        inst_jal_fs;
+wire        inst_jalr_ras;
 wire        pre_taken;
 // EX mispredict is captured by pre-IF.  The registered packet flushes ID and
 // kills the younger EX instruction on the following cycle, avoiding an
@@ -234,29 +198,11 @@ logic [31:0] data_sram_rdata;
 logic [31:0] dram_bank0_rdata;
 logic [31:0] dram_bank1_rdata;
 logic        is_dram_addr;
+logic        dram_rd_valid_r;   // 1-cycle delayed (aligned with MS)
+logic        dram_rd_valid_r2;  // 2-cycle delayed (aligned with WB, matches BRAM output register)
 logic        mmio_rd_valid_r;
-// Declare static feature controls before their first use so synthesis can
-// fold disabled datapaths without creating implicit forward references.
-localparam ENABLE_ALU_ISSUE_WINDOW = 1'b0;
-localparam ENABLE_LONG_LATENCY_SIDECAR = 1'b0;
-// The registered checkpoint remains available for A/B work, but the safe
-// in-order form did not improve either reference workload. Keep it folded
-// out of the timing build rather than paying for zero-IPC-gain control logic.
-localparam ENABLE_LOAD_BRANCH_CHECKPOINT = 1'b0;
-wire        es_load_request = data_sram_req && !data_sram_wen;
-wire        mem_port_allow = 1'b1;
-// Keep every physical memory request sourced from the registered EX packet.
-// A DS/RF-derived early address created a WB -> RF bypass -> address adder ->
-// BRAM WEA path, which was substantially worse than the original read path.
-wire [31:0] mem_port_addr = data_sram_addr;
-wire [31:0] mem_port_wdata = data_sram_wdata;
-wire [3:0]  mem_port_wstrb = data_sram_wstrb;
-
-assign m0_fwd_blk_bus = {`MS_FWD_BLK_BUS_WD{1'b0}};
-
-// Hold the synchronous instruction ROM output whenever fetch is stalled so
-// that the returned instruction remains aligned with the held fetch address.
-assign irom_en = fs_irom_allow;
+logic        mmio_rd_valid_r2;
+logic [31:0] perip_rdata_r;     // registered MMIO data (aligned with WB)
 
 localparam logic [31:0] DRAM_ADDR_START = 32'h8010_0000;
 localparam logic [13:0] DRAM_ADDR_TAG   = DRAM_ADDR_START[31:18];
@@ -268,14 +214,19 @@ assign perip_wdata  = mem_port_wdata;
 assign perip_wstrb  = mem_port_wstrb;
 
 always_ff @(posedge clk) begin
-    if (reset || ws_ex || ws_mret) begin
-        mmio_rd_valid_r <= 1'b0;
-    end else begin
-        mmio_rd_valid_r <= es_load_request && mem_port_allow && ~is_dram_addr;
-    end
+    // Stage 1: EXE → MS
+    dram_rd_valid_r  <= is_dram_addr && ~data_sram_wen;
+    mmio_rd_valid_r  <= ~is_dram_addr && ~data_sram_wen;
+    // Stage 2: MS → WB (matches BRAM output register latency)
+    dram_rd_valid_r2 <= dram_rd_valid_r;
+    mmio_rd_valid_r2 <= mmio_rd_valid_r;
+    perip_rdata_r    <= perip_rdata;  // hold MMIO data for WB
 end
 
-assign data_sram_rdata = mmio_rd_valid_r ? perip_rdata : 32'b0;
+// data_sram_rdata aligned with WB stage (2-cycle latency from EXE address)
+assign data_sram_rdata = dram_rd_valid_r2 ? dram_rdata :
+                         mmio_rd_valid_r2 ? perip_rdata_r :
+                                            32'b0;
 
 dram_driver dram_inst (
     .clk         (clk),
@@ -327,32 +278,13 @@ pre_if_stage pre_if_stage(
     .csr_mtvec_next (csr_mtvec_next ),
     // inst sram interface
     .inst_sram_addr (irom_addr ),//o,32
-    .fs_redirect_valid(fs_redirect_valid),
-    .fs_redirect_target(fs_redirect_target),
-    .fs_redirect_seq_pc(fs_redirect_seq_pc),
-    .fs_redirect_btic_hit(fs_redirect_btic_hit),
-    .btb_update_en(btb_update_en),
-    .btb_update_pc(btb_update_pc),
-    .btb_update_target(btb_update_target),
-    .btb_update_kind(btb_update_kind),
-    .btb_update_backward(btb_update_backward),
-    .btb_lookup_cond_taken(btb_lookup_cond_taken),
-    .btb_lookup_cond_strong(btb_lookup_cond_strong),
-    .btb_lookup_bht_idx(btb_lookup_bht_idx),
-    .btb_lookup_ras_valid(btb_lookup_ras_valid),
-    .btb_lookup_ras_target(btb_lookup_ras_target),
-    .bht_update_en(bht_update_en),
-    .bht_update_pc(bht_update_pc),
-    .bht_update_taken(bht_update_taken),
-    .chooser_update_local_pred(chooser_update_local_pred),
-    .chooser_update_gshare_pred(chooser_update_gshare_pred),
-    .lvp_replay_valid(lvp_replay_valid),
-    .lvp_replay_target(lvp_replay_target),
-    .btb_spec_update_en(btb_spec_update_en),
-    .redirect_pkt_valid(redirect_pkt_valid),
-    .redirect_pkt_target(redirect_pkt_target)
-    //.flush(flush),
-    //.flush_target(flush_target)
+    .inst_b_type(inst_b_type),
+    .inst_jal_fs(inst_jal_fs),
+    .new_pc(pc_next),
+    .inst_jalr_ras(inst_jalr_ras),
+    // B-type mispredict combinational bypass from EXE
+    .es_b_mispredict (es_b_mispredict ),
+    .es_b_correct_pc (es_b_correct_pc )
 );
 
 
@@ -398,10 +330,11 @@ if_stage if_stage(
     .bht_update_en   (bht_update_en   ),
     .bht_update_idx  (bht_update_idx  ),
     .bht_update_taken(bht_update_taken),
-    .ras_commit_valid(ras_commit_valid),
-    .ras_commit_push (ras_commit_push ),
-    .ras_commit_pop  (ras_commit_pop  ),
-    .ras_commit_data (ras_commit_data )
+    // Loop predictor update from EXE
+    .loop_upd_pc         (loop_upd_pc         ),
+    .loop_upd_is_backward(loop_upd_is_backward),
+    // B-type mispredict from EXE
+    .es_b_mispredict (es_b_mispredict )
 );
 wire flush;
 wire [31:0] flush_target;
@@ -701,18 +634,14 @@ exe_stage exe_stage(
     .es_br_branch_target(es_br_branch_target),
     .es_br_fallthrough(es_br_fallthrough),
     // BHT update
-    .bht_update_en   (es_bht_update_en   ),
-    .bht_update_idx  (es_bht_update_idx  ),
-    .bht_update_pc   (es_bht_update_pc   ),
-    .bht_update_taken(es_bht_update_taken),
-    .chooser_update_local_pred(es_chooser_local_pred),
-    .chooser_update_gshare_pred(es_chooser_gshare_pred),
-    .ras_commit_valid(ras_commit_valid),
-    .ras_commit_push (ras_commit_push ),
-    .ras_commit_pop  (ras_commit_pop  ),
-    .ras_commit_data (ras_commit_data ),
-    .es_control_resolve_valid(es_control_resolve_valid),
-    .es_branch_cp_lw_valid(es_branch_cp_lw_valid),
+    .bht_update_en   (bht_update_en   ),
+    .bht_update_idx  (bht_update_idx  ),
+    .bht_update_taken(bht_update_taken),
+    .loop_upd_pc         (loop_upd_pc         ),
+    .loop_upd_is_backward(loop_upd_is_backward),
+    // B-type mispredict combinational bypass
+    .es_b_mispredict  (es_b_mispredict ),
+    .es_b_correct_pc  (es_b_correct_pc ),
     // data sram interface
     .data_sram_wen   (data_sram_wen   ),
     .data_sram_req   (data_sram_req   ),
@@ -826,13 +755,9 @@ wb_stage wb_stage(
     .ws_rob_tag     (ws_rob_tag),
     .ws_commit_valid(ws_commit_valid),
     //to csr
-    .ws_to_csr_bus  (ws_to_csr_bus  )
-    //trace debug interface
-    //.debug_wb_have_inst(debug_wb_have_inst),
-    //.debug_wb_pc      (debug_wb_pc      ),
-    //.debug_wb_rf_ena  (debug_wb_ena   ),
-    //.debug_wb_rf_wnum (debug_wb_reg ),
-    //.debug_wb_rf_wdata(debug_wb_value)
+    .ws_to_csr_bus  (ws_to_csr_bus  ),
+    // Direct DRAM data (with BRAM output register, arrives at WB)
+    .data_sram_rdata(data_sram_rdata)
 );    
 
 csr_file csr_file(

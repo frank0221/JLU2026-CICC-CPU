@@ -66,27 +66,17 @@ module exe_stage(
     output     [`BR_BUS_WD -1:0]             br_bus              ,
     output                                   br_stall            ,
     output                                   es_br_taken         ,
-    output                                   es_br_payload_split ,
-    output                                   es_br_actual_taken  ,
-    output     [  31:0]                      es_br_branch_target ,
-    output     [  31:0]                      es_br_fallthrough   ,
+    // B-type mispredict combinational bypass (2-cycle penalty)
+    output                                   es_b_mispredict     ,
+    output     [  31: 0]                     es_b_correct_pc     ,
     // BHT update
     output                                   bht_update_en       ,
     output     [   7: 0]                     bht_update_idx      ,
     output     [  31: 0]                     bht_update_pc       ,
     output                                   bht_update_taken    ,
-    output                                   chooser_update_local_pred,
-    output                                   chooser_update_gshare_pred,
-    // Architecturally valid RAS operation.  The frontend registers this
-    // packet once more before touching the distributed stack.
-    output                                   ras_commit_valid    ,
-    output                                   ras_commit_push     ,
-    output                                   ras_commit_pop      ,
-    output     [  31: 0]                     ras_commit_data     ,
-    output                                   es_control_resolve_valid,
-    // Registered-EX qualification for the narrow load/branch checkpoint.
-    // Only an aligned ordinary DRAM LW can provide the M1 wakeup used there.
-    output                                   es_branch_cp_lw_valid,
+    // Loop predictor update
+    output     [  31: 0]                     loop_upd_pc         ,
+    output                                   loop_upd_is_backward,
     // DRAM interface
     output                   data_sram_wen        ,
     output                   data_sram_req        ,
@@ -562,49 +552,35 @@ core_b_ext_unit u_core_b_ext_unit(
 );
 
 //-------------------------------------------------------------
-// M-extension multiplier: four independent 17x17 products terminate at the
-// EX/M0 boundary. M0 and M1 perform registered carry-add stages, allowing the
-// next independent instruction to leave EX on the following cycle.
+// M-extension: Multiplier (2-cycle: operand-reg + DSP48 product)
 //-------------------------------------------------------------
-wire mul_a_unsigned = (es_mext_op == 3'h3);
-wire mul_b_unsigned = (es_mext_op == 3'h3) || (es_mext_op == 3'h2);
-// The M1 load value is already captured once at the DS/EX edge in
-// es_m1_lw_shadow_data_r.  Reuse that registered copy for MUL instead of
-// driving eight additional MUL-local registers directly from native BRAM
-// output.  Load->MUL issue timing is unchanged, while BRAM data no longer
-// terminates at every partial-product input bank.
-wire [15:0] mul_p0_rs1_lo = es_m1_lw_rs1_shadow_r ? es_m1_lw_shadow_data_r[15:0]  : mul_p0_rs1_lo_r;
-wire [15:0] mul_p0_rs2_lo = es_m1_lw_rs2_shadow_r ? es_m1_lw_shadow_data_r[15:0]  : mul_p0_rs2_lo_r;
-wire [15:0] mul_p1_rs1_hi = es_m1_lw_rs1_shadow_r ? es_m1_lw_shadow_data_r[31:16] : mul_p1_rs1_hi_r;
-wire [15:0] mul_p1_rs2_lo = es_m1_lw_rs2_shadow_r ? es_m1_lw_shadow_data_r[15:0]  : mul_p1_rs2_lo_r;
-wire [15:0] mul_p2_rs2_hi = es_m1_lw_rs2_shadow_r ? es_m1_lw_shadow_data_r[31:16] : mul_p2_rs2_hi_r;
-wire [15:0] mul_p2_rs1_lo = es_m1_lw_rs1_shadow_r ? es_m1_lw_shadow_data_r[15:0]  : mul_p2_rs1_lo_r;
-wire [15:0] mul_p3_rs1_hi = es_m1_lw_rs1_shadow_r ? es_m1_lw_shadow_data_r[31:16] : mul_p3_rs1_hi_r;
-wire [15:0] mul_p3_rs2_hi = es_m1_lw_rs2_shadow_r ? es_m1_lw_shadow_data_r[31:16] : mul_p3_rs2_hi_r;
-wire signed [16:0] mul_p0_a = $signed({1'b0, mul_p0_rs1_lo});
-wire signed [16:0] mul_p0_b = $signed({1'b0, mul_p0_rs2_lo});
-wire signed [16:0] mul_p1_a =
-    $signed({mul_a_unsigned ? 1'b0 : mul_p1_rs1_hi[15], mul_p1_rs1_hi});
-wire signed [16:0] mul_p1_b = $signed({1'b0, mul_p1_rs2_lo});
-wire signed [16:0] mul_p2_a =
-    $signed({mul_b_unsigned ? 1'b0 : mul_p2_rs2_hi[15], mul_p2_rs2_hi});
-wire signed [16:0] mul_p2_b = $signed({1'b0, mul_p2_rs1_lo});
-wire signed [16:0] mul_p3_a =
-    $signed({mul_a_unsigned ? 1'b0 : mul_p3_rs1_hi[15], mul_p3_rs1_hi});
-wire signed [16:0] mul_p3_b =
-    $signed({mul_b_unsigned ? 1'b0 : mul_p3_rs2_hi[15], mul_p3_rs2_hi});
-(* use_dsp = "yes" *) wire signed [33:0] mul_p0 = mul_p0_a * mul_p0_b;
-(* use_dsp = "yes" *) wire signed [33:0] mul_p1 = mul_p1_a * mul_p1_b;
-(* use_dsp = "yes" *) wire signed [33:0] mul_p2 = mul_p2_a * mul_p2_b;
-(* use_dsp = "yes" *) wire signed [33:0] mul_p3 = mul_p3_a * mul_p3_b;
-wire mul_direct_needed = 1'b0;
-wire mul_input_ready = 1'b1;
-assign mul_to_m0_valid = es_to_ms_valid && es_is_mul;
-assign mul_to_m0_p0 = mul_p0;
-assign mul_to_m0_p1 = mul_p1;
-assign mul_to_m0_p2 = mul_p2;
-assign mul_to_m0_p3 = mul_p3;
-assign mul_to_m0_op = es_mext_op;
+wire [32:0] mul_a_comb = (es_mext_op == 3'h3) ? {1'b0, es_rs1_value}
+                                               : {es_rs1_value[31], es_rs1_value};
+wire [32:0] mul_b_comb = (es_mext_op == 3'h3 || es_mext_op == 3'h2)
+                        ? {1'b0, es_rs2_value}
+                        : {es_rs2_value[31], es_rs2_value};
+
+reg signed [32:0] mul_a_r, mul_b_r;
+reg               mul_is_low_r;
+reg               mul_stage;
+
+wire signed [65:0] mul_prod_p = mul_a_r * mul_b_r;
+
+always @(posedge clk) begin
+    if (reset || ws_ex || ws_mret) begin
+        mul_stage <= 1'b0;
+    end else if (mul_stage == 1'b0 && es_valid && es_is_mul) begin
+        mul_a_r      <= $signed(mul_a_comb);
+        mul_b_r      <= $signed(mul_b_comb);
+        mul_is_low_r <= (es_mext_op == 3'h0);
+        mul_stage    <= 1'b1;
+    end else if (mul_stage == 1'b1 && ms_allowin) begin
+        mul_stage    <= 1'b0;
+    end
+end
+
+assign mul_done_r = (mul_stage == 1'b1);
+wire [31:0] mul_result = mul_is_low_r ? mul_prod_p[31:0] : mul_prod_p[63:32];
 
 //-------------------------------------------------------------
 // M-extension: one quotient bit per cycle with zero/overflow/unit early completion
@@ -844,31 +820,29 @@ wire [31:0] jalr_offset = {{20{es_imm[11]}}, es_imm};
 wire [31:0] jalr_target = (branch_rs1_value + jalr_offset) & ~32'h1;
 wire jalr_ras_hit = es_ras_predicted && (es_ras_target == jalr_target);
 
-// Only redirect on mispredict or JALR-without-RAS-hit
-assign es_br_taken = ((es_mispredict) | (es_inst_jalr & !jalr_ras_hit))
-                   & es_valid & !ws_ex & !ws_mret & !redirect_pkt_valid;
+// Separate B-type mispredict (2-cycle combinational) from JALR redirect (3-cycle registered)
+wire es_b_mispredict_raw = es_mispredict & es_valid & !ws_ex & !ws_mret;
+wire es_jalr_redirect    = es_inst_jalr & !jalr_ras_hit & es_valid & !ws_ex & !ws_mret;
 
-assign br_stall = es_br_taken;
+// es_br_taken: ANY redirect (used by DS to squash wrong instruction)
+assign es_br_taken = es_b_mispredict_raw | es_jalr_redirect;
 
-// Branch target calculation (JAL in FS, br_b_target pre-computed in DS)
-// jalr_offset and jalr_target are already computed above for RAS check
+// br_stall: only JALR redirect needs to stall FS (3-cycle path)
+assign br_stall = es_jalr_redirect;
 
 // Correct PC for mispredicted branches (es_br_b_target from DS, no adder!)
-wire [31:0] es_correct_pc = es_actual_taken_redirect ? es_br_b_target : (es_pc + 32'd4);
+// Optimization: use es_fw_or_bw (register direct, no comparison needed) instead of
+// es_actual_taken_redirect. On mispredict, actual != predicted, so:
+//   forward (fw_or_bw=1, predicted NOT taken) → actually taken → correct = br_b_target
+//   backward (fw_or_bw=0, predicted taken) → actually NOT taken → correct = pc+4
+wire [31:0] es_correct_pc = es_fw_or_bw ? es_br_b_target : (es_pc + 32'd4);
 
-// Branch target: only JALR and mispredict need targets now
-// Conditional branches use the split target/fallthrough packet in PS. Keep
-// their compare result out of the legacy 32-bit target register; that lane is
-// architecturally consumed only by JALR (or the separate checkpoint source).
-wire [31:0] es_br_target = es_inst_jalr ? jalr_target : es_br_b_target;
+// br_bus: only carries JALR redirect (registered path in PS)
+assign br_bus = {es_jalr_redirect, jalr_target};
 
-assign br_bus = {es_br_taken, es_br_target};
-// Register both conditional-branch candidates in PS. The compare result no
-// longer selects a 32-bit payload before that register boundary.
-assign es_br_payload_split = es_is_branch;
-assign es_br_actual_taken  = es_actual_taken_redirect;
-assign es_br_branch_target = es_br_b_target;
-assign es_br_fallthrough   = es_pc + 32'd4;
+// B-type mispredict: combinational bypass to PS (2-cycle path)
+assign es_b_mispredict  = es_b_mispredict_raw;
+assign es_b_correct_pc  = es_correct_pc;
 
 // BHT update: send actual result back to BHT when branch resolves
 assign bht_update_en    = es_is_branch & es_valid & !ws_ex & !ws_mret &&
@@ -892,6 +866,10 @@ assign ras_commit_valid = es_to_ms_valid && ms_allowin &&
 assign ras_commit_data  = es_pc + 32'd4;
 assign es_control_resolve_valid = es_to_ms_valid &&
                                   (es_inst_jl || es_is_branch);
+
+// Loop predictor update: reuse bht_update_en/taken, add full PC and backward flag
+assign loop_upd_pc          = es_pc;
+assign loop_upd_is_backward = es_is_branch & (es_br_b_target < es_pc);
 
 //-------------------------------------------------------------
 // exception
@@ -1343,5 +1321,28 @@ assign data_sram_wdata   = (es_access_size == 2'b10) ? mem_rs2_value :
                            (es_st_addr == 2'b01)     ? {16'b0, mem_rs2_value[7:0], 8'b0} :
                            (es_st_addr == 2'b10)     ? {8'b0, mem_rs2_value[7:0], 16'b0} :
                                                         {mem_rs2_value[7:0], 24'b0};
+
+`ifndef SYNTHESIS
+integer cnt_cycles_es = 0;
+integer cnt_mul_inst  = 0;
+integer cnt_div_inst  = 0;
+integer cnt_stall_mul = 0;
+integer cnt_stall_div = 0;
+
+always @(posedge clk) begin
+    if (!reset) begin
+        cnt_cycles_es <= cnt_cycles_es + 1;
+        if (es_valid && es_is_mul && (mul_stage == 2'd0))
+            cnt_mul_inst <= cnt_mul_inst + 1;
+        if (div_start)
+            cnt_div_inst <= cnt_div_inst + 1;
+        
+        if (es_valid && es_is_mul && !es_ready_go)
+            cnt_stall_mul <= cnt_stall_mul + 1;
+        if (es_valid && es_is_div && !es_ready_go)
+            cnt_stall_div <= cnt_stall_div + 1;
+    end
+end
+`endif
 
 endmodule

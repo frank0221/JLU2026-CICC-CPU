@@ -38,13 +38,14 @@ module if_stage(
     output     [  31: 0]     btb_lookup_ras_target, // BTB查找RAS目标：RAS栈顶的返回地址
     input                    btb_spec_update_en  ,  // BTB推测更新使能：控制推测执行路径上的BTB更新
     // BHT update from EXE
-    input                    bht_update_en       ,  // BHT更新使能：执行阶段分支结果到达时，使能BHT更新
-    input      [   7: 0]     bht_update_idx      ,  // BHT更新索引：写入BHT的条目索引
-    input                    bht_update_taken    , // BHT更新跳转结果：实际分支是否跳转
-    input                    ras_commit_valid    ,
-    input                    ras_commit_push     ,
-    input                    ras_commit_pop      ,
-    input      [  31: 0]     ras_commit_data
+    input                    bht_update_en       ,
+    input      [   7: 0]     bht_update_idx      ,
+    input                    bht_update_taken    ,
+    // Loop predictor update from EXE
+    input      [  31: 0]     loop_upd_pc         ,
+    input                    loop_upd_is_backward,
+    // B-type mispredict from EXE (combinational, 2-cycle penalty)
+    input                    es_b_mispredict
 );
 
 //-------------------------------------------------------------
@@ -234,28 +235,11 @@ assign fs_redirect_btic_hit = fs_redirect_valid &&
                               fs_redirect_btic_hit_r;
 
 //-------------------------------------------------------------
-// Pipeline handshake (combinational redirect — zero penalty)
+// Pipeline handshake
 //-------------------------------------------------------------
-assign fs_ready_go      = 1'b1;  // FS阶段始终准备就绪（取指操作是组合逻辑，无延迟）
-// Two-entry elastic skid queue. When empty, FS is a fall-through path and no
-// pipeline stage is added. During backpressure, up to two entries are held.
-// Space, rather than ds_allowin, controls FR/FS advancement.
-assign fq_has_space     = (fq_count != 2'd2);
-assign fq_push          = fs_valid && fs_ready_go && fq_has_space &&
-                          !redirect_pkt_valid && !ws_ex && !ws_mret;
-assign fq_pop           = fs_to_ds_valid && ds_allowin &&
-                          !redirect_pkt_valid && !ws_ex && !ws_mret;
-assign if2_allowin      = !fs_valid || fq_push || redirect_pkt_valid;
-// FS允许流入条件：ws异常、ws_mret、前端寄存器为空、IF2可接收、重定向有效、本地重定向触发
-assign fs_allowin       = ws_ex || ws_mret || !fr_valid || if2_allowin ||
-                          redirect_pkt_valid || fs_redirect_fire;
-// IROM允许读条件：与FS允许流入相同（指令存储器的读取使能）
-assign irom_allow       = ws_ex || ws_mret || !fr_valid || if2_allowin ||
-                          redirect_pkt_valid || fs_redirect_fire;
-assign fs_to_ds_valid   = ((fq_count != 2'd0) || (fs_valid && fs_ready_go)) &&
-                          !redirect_pkt_valid && !ws_ex && !ws_mret;
-assign fs_to_ds_bus     = (fq_count == 2'd0) ? fs_decoded_bus :
-                          fq_read_ptr ? fq1_bus : fq0_bus;
+assign fs_ready_go      = !br_stall;
+assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall || es_b_mispredict;
+assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret && !es_b_mispredict;
 
 // 流水线寄存器控制：管理fr_valid和fs_valid两级流水状态
 always @(posedge clk) begin
@@ -282,25 +266,22 @@ always @(posedge clk) begin
     end else if (ws_ex || ws_mret) begin
         // 异常或MRET返回时：冲刷FS，接收新的预取数据
         fs_valid <= 1'b0;
-        fr_valid <= ps_to_fs_valid;
-        if (ps_to_fs_valid) begin
-            ps_to_fs_bus_r <= ps_to_fs_bus;
-        end
-    end else begin
-        // 正常流水推进
-        if (if2_allowin) begin
-            fs_valid <= fr_valid;  // FR → FS 流水传递
-            if (fr_valid) begin
-                if2_bus_r <= ps_to_fs_bus_r;
-            end
-        end
+    end else if (br_stall) begin
+        fs_valid <= 1'b0;  // JALR redirect: flush FS (3-cycle path)
+    end else if (es_b_mispredict) begin
+        // B-type mispredict: FS stays valid!
+        // PS already driving correct PC to IROM this cycle (combinational bypass)
+        // At this posedge, IROM is outputting the correct instruction
+        fs_valid <= 1'b1;
+    end else if (fs_allowin) begin
+        fs_valid <= ps_to_fs_valid;
+    end
 
-        if (fs_allowin) begin
-            fr_valid <= ps_to_fs_valid;  // PS → FR 接收新数据
-            if (ps_to_fs_valid) begin
-                ps_to_fs_bus_r <= ps_to_fs_bus;  // 锁存PS总线数据
-            end
-        end
+    // Latch IROM data: normal path OR B-type mispredict path
+    if (es_b_mispredict) begin
+        ps_to_fs_bus_r <= ps_to_fs_bus;
+    end else if (!br_stall && ps_to_fs_valid && fs_allowin) begin
+        ps_to_fs_bus_r <= ps_to_fs_bus;
     end
 end
 
@@ -393,18 +374,12 @@ wire [31:0] fs_inst_from_fr = fr_response_held ?
 // The physical ROM remains enabled. If FR cannot advance when its response
 // arrives, capture that response once beside the held FR metadata.
 always @(posedge clk) begin
-    if (reset || redirect_pkt_valid || fs_redirect_fire || ws_ex || ws_mret) begin
-        fr_response_held <= 1'b0;
-    end else if (if2_allowin) begin
-        fr_response_held <= 1'b0;
-    end else if (fr_valid) begin
-        fr_response_held <= 1'b1;
-    end
-
-    // Data capture is controlled only by local FR state; downstream allowin
-    // never drives this 32-bit register bank's CE.
-    if (!reset && fr_valid && !fr_response_held)
-        fr_inst_hold <= inst_sram_rdata;
+    if (reset)
+        fs_inst_r <= 32'b0;
+    else if (es_b_mispredict)
+        fs_inst_r <= inst_sram_rdata;  // B-type mispredict: latch correct instruction
+    else if (ps_to_fs_valid && fs_allowin)
+        fs_inst_r <= inst_sram_rdata;
 end
 
 // 指令锁存控制：在有效取指周期将IROM输出锁存到fs_inst_r
@@ -535,9 +510,11 @@ wire [7:0] bht_early_idx = btb_lookup_pc[9:2] ^ global_history;
 // 分支解析时更新GHR，每条指令携带其预测索引传递给EX更新端口
 always @(posedge clk) begin
     if (reset)
-        global_history <= 8'b0;  // 复位时清零全局历史
-    else if (bht_update_en)
-        global_history <= {global_history[6:0], bht_update_taken};  // 左移一位，最低位填入实际分支结果
+        bht_counter_r <= 2'b01;
+    else if (es_b_mispredict)
+        bht_counter_r <= 2'b01;  // safe default on mispredict (breaks critical path)
+    else if (ps_to_fs_valid && fs_allowin)
+        bht_counter_r <= bht_counter;
 end
 
 wire [7:0] bht_current_idx = fs_pc[9:2] ^ global_history;  // 当前BHT索引：当前FS的PC与已提交全局历史异或
@@ -545,19 +522,40 @@ wire [7:0] bht_current_idx = fs_pc[9:2] ^ global_history;  // 当前BHT索引：
 assign bht_predict_idx = ps_btb_hit ? ps_btb_predict_idx : bht_current_idx;
 assign btb_lookup_bht_idx = bht_early_idx;  // BTB查表用的早期BHT索引
 
-// 实例化分支历史表（BHT）：2位饱和计数器的分支预测表
-branch_history_table u_bht(
-    .clk           (clk              ),  // 时钟
-    .reset         (reset            ),  // 复位
-    .train_kill    (ws_ex || ws_mret ),
-    .rd_idx        (bht_current_idx  ),  // 读取索引（当前PC的BHT索引）
-    .rd_counter    (bht_counter      ),  // 读取的2位饱和计数器值
-    .early_rd_idx  (bht_early_idx    ),  // 提前读取索引（BTB查表时用）
-    .early_rd_counter(bht_early_counter), // 提前读取的计数器值
-    .wr_en         (bht_update_en    ),  // 写使能（分支结果提交时更新）
-    .wr_idx        (bht_update_idx   ),  // 写索引（更新条目）
-    .wr_taken      (bht_update_taken )   // 写数据（实际分支结果）
+wire final_predict_taken;
+// predict_taken: 1=forward/not-taken, 0=backward/taken (legacy polarity)
+// Must reflect FINAL prediction (BHT + loop override) for correct EXE mispredict detection
+assign predict_taken = ~final_predict_taken;
+
+//-------------------------------------------------------------
+// Loop Predictor — queried with ps_pc_in (same pattern as BHT)
+// Result registered, used next cycle when instruction is in FS
+//-------------------------------------------------------------
+wire loop_override;
+reg  loop_override_r;
+
+loop_predictor u_loop_pred(
+    .clk            (clk                ),
+    .reset          (reset              ),
+    .pred_pc        (ps_pc_in           ),  // query with NEXT cycle's fs_pc
+    .loop_override  (loop_override      ),
+    .upd_en         (bht_update_en      ),  // reuse BHT update enable
+    .upd_pc         (loop_upd_pc        ),
+    .upd_taken      (bht_update_taken   ),  // reuse BHT update taken
+    .upd_is_backward(loop_upd_is_backward)
 );
+
+always @(posedge clk) begin
+    if (reset)
+        loop_override_r <= 1'b0;
+    else if (es_b_mispredict)
+        loop_override_r <= 1'b0;  // safe default: don't override BHT (breaks critical path)
+    else if (ps_to_fs_valid && fs_allowin)
+        loop_override_r <= loop_override;
+end
+
+// Final prediction: BHT taken UNLESS loop predictor says exit
+assign final_predict_taken = bht_predict_taken & ~loop_override_r;
 
 // BHT预测：饱和计数器最高位为1则预测跳转
 assign bht_predict_taken = bht_counter[1];  // BHT预测：MSB=1→预测跳转
@@ -583,9 +581,11 @@ assign predict_taken = ps_btb_hit ?
                                             ~ps_btb_pred_taken) :
                            ~bht_predict_taken;
 
-// 分支目标地址计算
-wire [11:0] br_imm = {fs_inst[31], fs_inst[7], fs_inst[30:25], fs_inst[11:8]};  // B型立即数：拼接B型指令的分支偏移
-wire [31:0] br_offset = {{20{br_imm[11]}}, br_imm, 1'b0};  // B型偏移量：符号扩展后左移1位（按半字对齐）
+// PC next priority: RAS > JAL > BHT+LoopPred branch > sequential
+assign pc_next = ras_predict                             ? ras_top              :
+                 inst_jal_fs                             ? jal_target           :
+                 (inst_b_type && final_predict_taken)    ? (fs_pc + br_offset)  :
+                                                           (fs_pc + 32'd4)     ;
 
 // JAL目标地址：PC + imm_j（J型立即数）——零周期延迟！
 wire [19:0] jal_imm = {fs_inst[31], fs_inst[19:12], fs_inst[20], fs_inst[30:21]};  // J型立即数：拼接JAL指令的跳转偏移
@@ -684,5 +684,20 @@ always @(posedge clk) begin
         fs_redirect_valid <= 1'b0;  // 重定向已被FS接受后清除标志
     end
 end
+
+`ifndef SYNTHESIS
+integer cnt_branch_resolved   = 0;
+integer cnt_branch_mispredict = 0;
+
+always @(posedge clk) begin
+    if (!reset) begin
+        if (bht_update_en) begin
+            cnt_branch_resolved <= cnt_branch_resolved + 1;
+            if (es_b_mispredict)
+                cnt_branch_mispredict <= cnt_branch_mispredict + 1;
+        end
+    end
+end
+`endif
 
 endmodule

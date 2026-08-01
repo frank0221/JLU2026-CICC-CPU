@@ -271,20 +271,21 @@ wire    [ 3: 0]     ms_fwd_valid       ;
 wire    [ 4: 0]     ms_rf_dest         ;
 wire    [31: 0]     ms_rf_data         ;
 
-// Non-load results still forward through ID. A load is consumed from the
-// registered WB value by the following instruction in EX.
-assign ms_fwd_valid     = {4{ ms_valid && ms_gpr_we && !ms_res_from_mem &&
-                              !ms_is_mul }} & ms_gpr_strb;
+// With BRAM output register: load data NOT available in MS (arrives 1 cycle late)
+// Only forward non-load ALU results from MS; loads forwarded from WB instead.
+assign ms_fwd_valid     = {4{ ms_valid && ms_gpr_we && !ms_res_from_mem }} & ms_gpr_strb;
 assign ms_rf_dest       = ms_dest;
-assign ms_rf_data       = ms_lvb_hit ? ms_lvb_data : ms_exe_result;
+assign ms_rf_data       = ms_exe_result;  // ALU result only (no load data here)
 
+// Block DS when load is in MS (data not available yet, arrives at WB)
+wire ms_blk_valid       = ms_valid && ms_res_from_mem;
 assign ms_fwd_blk_bus = {
     ms_valid && ms_csr_we && !ws_ex && !ws_mret, // 54:54
     ms_csr_addr,                                 // 53:42
     ms_fwd_valid,   // 41:38
     ms_rf_dest,     // 37:33
     ms_rf_data,     // 32:1
-    ms_valid && (ms_res_from_mem || ms_is_mul)
+    ms_blk_valid    // 0:0  (blocks DS when load in MS)
 };
 
 //-------------------------------------------------------------

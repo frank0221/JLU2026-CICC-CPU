@@ -1302,4 +1302,72 @@ assign ds_excode        = ileg_inst  ? `EX_IILL :
 assign ds_epc           = (inst_ecall | inst_ebreak) ? ds_pc : fs_epc;
 assign ds_einst         = ds_inst;
 
+`ifndef SYNTHESIS
+wire csr_hazard = (csr_op && ((es_csr_pending && es_csr_pending_addr == csr_addr) ||
+                              (ms_csr_pending && ms_csr_pending_addr == csr_addr) ||
+                              (ws_csr_pending && ws_csr_pending_addr == csr_addr)))
+               || ((inst_ecall || inst_ebreak || inst_mret) &&
+                   (es_csr_pending || ms_csr_pending || ws_csr_pending));
+
+integer cnt_cycles         = 0;
+integer cnt_inst           = 0;
+integer cnt_stall_load_use = 0;
+integer cnt_stall_csr      = 0;
+integer cnt_stall_other    = 0;
+
+always @(posedge clk) begin
+    if (!reset) begin
+        cnt_cycles <= cnt_cycles + 1;
+        if (ds_to_es_valid && es_allowin)
+            cnt_inst <= cnt_inst + 1;
+        if (ds_valid && !ds_ready_go) begin
+            if (es_blk_valid && (es_hazard_rs1 || es_hazard_rs2))
+                cnt_stall_load_use <= cnt_stall_load_use + 1;
+            else if (csr_hazard)
+                cnt_stall_csr <= cnt_stall_csr + 1;
+            else
+                cnt_stall_other <= cnt_stall_other + 1;
+        end
+    end
+end
+
+final begin
+    $display("=============================================================================");
+    $display("                       🚀 JLU2026-CICC CPU 性能与流水线瓶颈分析 🚀            ");
+    $display("=============================================================================");
+    $display(" [基础数据]");
+    $display("   - 仿真总周期数   : %0d 周期", cnt_cycles);
+    $display("   - 成功提交指令数 : %0d 条 (回归测试集)", cnt_inst);
+    $display("   - 处理器基线 IPC : %0.4f (CPI: %0.4f)", real'(cnt_inst) / real'(cnt_cycles), real'(cnt_cycles) / real'(cnt_inst));
+    $display("");
+    $display(" [分支预测性能]");
+    $display("   - 分支指令总数   : %0d 条", $root.student_top.Core_cpu.if_stage.cnt_branch_resolved);
+    $display("   - 预测失败次数   : %0d 次", $root.student_top.Core_cpu.if_stage.cnt_branch_mispredict);
+    $display("   - 综合预测成功率 : %0.2f%%", $root.student_top.Core_cpu.if_stage.cnt_branch_resolved > 0 ? 
+              (real'($root.student_top.Core_cpu.if_stage.cnt_branch_resolved - $root.student_top.Core_cpu.if_stage.cnt_branch_mispredict) / 
+               real'($root.student_top.Core_cpu.if_stage.cnt_branch_resolved) * 100.0) : 0.0);
+    $display("");
+    $display(" [流水线 Stall 周期细分 (瓶颈诊断)]");
+    $display("   -------------------------------------------------------------------------");
+    $display("   Stall 原因        | 产生周期数        | 占总周期比例");
+    $display("   -------------------------------------------------------------------------");
+    $display("   Load-Use Stall    | %-17d | %0.2f%%", cnt_stall_load_use, real'(cnt_stall_load_use) / real'(cnt_cycles) * 100.0);
+    $display("   M-Ext 乘法 Stall  | %-17d | %0.2f%%  (乘法执行: %0d 次)", 
+              $root.student_top.Core_cpu.exe_stage.cnt_stall_mul, 
+              real'($root.student_top.Core_cpu.exe_stage.cnt_stall_mul) / real'(cnt_cycles) * 100.0,
+              $root.student_top.Core_cpu.exe_stage.cnt_mul_inst);
+    $display("   M-Ext 除法 Stall  | %-17d | %0.2f%%  (除法执行: %0d 次)", 
+              $root.student_top.Core_cpu.exe_stage.cnt_stall_div, 
+              real'($root.student_top.Core_cpu.exe_stage.cnt_stall_div) / real'(cnt_cycles) * 100.0,
+              $root.student_top.Core_cpu.exe_stage.cnt_div_inst);
+    $display("   CSR 冒险 Stall    | %-17d | %0.2f%%", cnt_stall_csr, real'(cnt_stall_csr) / real'(cnt_cycles) * 100.0);
+    $display("   其他 ID 级 Stall  | %-17d | %0.2f%%", cnt_stall_other, real'(cnt_stall_other) / real'(cnt_cycles) * 100.0);
+    $display("   -------------------------------------------------------------------------");
+    $display("   总 Stall 周期数   | %-17d | %0.2f%%", 
+              (cnt_stall_load_use + $root.student_top.Core_cpu.exe_stage.cnt_stall_mul + $root.student_top.Core_cpu.exe_stage.cnt_stall_div + cnt_stall_csr + cnt_stall_other),
+              real'(cnt_stall_load_use + $root.student_top.Core_cpu.exe_stage.cnt_stall_mul + $root.student_top.Core_cpu.exe_stage.cnt_stall_div + cnt_stall_csr + cnt_stall_other) / real'(cnt_cycles) * 100.0);
+    $display("=============================================================================");
+end
+`endif
+
 endmodule

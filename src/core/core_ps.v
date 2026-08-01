@@ -23,31 +23,14 @@ module pre_if_stage(                                                // instructi
     input      [  31: 0]     csr_mepc_next       ,
     // IROM interface
     output     [  31: 0]     inst_sram_addr      ,
-    // Registered redirect from FS
-    input                    fs_redirect_valid   ,
-    input      [  31: 0]     fs_redirect_target ,
-    input      [  31: 0]     fs_redirect_seq_pc ,
-    input                    fs_redirect_btic_hit,
-    input                    btb_update_en       ,
-    input      [  31: 0]     btb_update_pc       ,
-    input      [  31: 0]     btb_update_target   ,
-    input      [   1: 0]     btb_update_kind     ,
-    input                    btb_update_backward ,
-    input                    btb_lookup_cond_taken,
-    input                    btb_lookup_cond_strong,
-    input      [   7: 0]     btb_lookup_bht_idx  ,
-    input                    btb_lookup_ras_valid,
-    input      [  31: 0]     btb_lookup_ras_target,
-    input                    bht_update_en       ,
-    input      [  31: 0]     bht_update_pc       ,
-    input                    bht_update_taken    ,
-    input                    chooser_update_local_pred,
-    input                    chooser_update_gshare_pred,
-    input                    lvp_replay_valid,
-    input      [  31:0]      lvp_replay_target,
-    output                   btb_spec_update_en,
-    output                   redirect_pkt_valid,
-    output     [  31: 0]     redirect_pkt_target
+    // Combinational redirect from FS (zero penalty)
+    input                    inst_b_type         ,
+    input                    inst_jal_fs         ,
+    input      [  31: 0]     new_pc              ,
+    input                    inst_jalr_ras       ,
+    // B-type mispredict combinational bypass from EXE (2-cycle penalty)
+    input                    es_b_mispredict     ,
+    input      [  31: 0]     es_b_correct_pc     
     );
 
 //-------------------------------------------------------------
@@ -343,12 +326,15 @@ always @(posedge clk) begin
     end
 end
 
-assign ps_pc            = recovery_valid            ? recovery_target :
-                          lvp_replay_valid           ? lvp_replay_target :
+// Combinational redirect from FS (zero penalty JAL & predicted branch)
+wire new_pc_judge = inst_b_type | inst_jal_fs | inst_jalr_ras;
+
+// Priority: exception > JALR(registered) > B-type mispredict(combinational) > FS prediction > seq
+assign ps_pc            = ws_mret                   ? csr_mepc  :
+                          ws_ex                     ? csr_mtvec :
                           redirect_valid            ? redirect_target :
-                          fs_redirect_valid         ?
-                              (fs_redirect_btic_hit ? fs_redirect_seq_pc :
-                                                      fs_redirect_target) :
+                          es_b_mispredict           ? es_b_correct_pc :
+                          new_pc_judge              ? new_pc    :
                           seq_pc;
 
 //-------------------------------------------------------------
