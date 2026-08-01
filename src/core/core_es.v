@@ -227,7 +227,7 @@ assign es_alu_rs2      =  es_rs2_is_imm   ? {{20{es_imm[11]}}, es_imm[11:0]} :
                           es_rs2_value;
 
 //-------------------------------------------------------------
-// M-extension: Multiplier (2-cycle: operand-reg + DSP48 product)
+// M-extension: Multiplier (1-cycle: 0 stall)
 //-------------------------------------------------------------
 wire [32:0] mul_a_comb = (es_mext_op == 3'h3) ? {1'b0, es_rs1_value}
                                                : {es_rs1_value[31], es_rs1_value};
@@ -235,27 +235,10 @@ wire [32:0] mul_b_comb = (es_mext_op == 3'h3 || es_mext_op == 3'h2)
                         ? {1'b0, es_rs2_value}
                         : {es_rs2_value[31], es_rs2_value};
 
-reg signed [32:0] mul_a_r, mul_b_r;
-reg               mul_is_low_r;
-reg               mul_stage;
+wire signed [65:0] mul_prod_comb = $signed(mul_a_comb) * $signed(mul_b_comb);
 
-wire signed [65:0] mul_prod_p = mul_a_r * mul_b_r;
-
-always @(posedge clk) begin
-    if (reset || ws_ex || ws_mret) begin
-        mul_stage <= 1'b0;
-    end else if (mul_stage == 1'b0 && es_valid && es_is_mul) begin
-        mul_a_r      <= $signed(mul_a_comb);
-        mul_b_r      <= $signed(mul_b_comb);
-        mul_is_low_r <= (es_mext_op == 3'h0);
-        mul_stage    <= 1'b1;
-    end else if (mul_stage == 1'b1 && ms_allowin) begin
-        mul_stage    <= 1'b0;
-    end
-end
-
-assign mul_done_r = (mul_stage == 1'b1);
-wire [31:0] mul_result = mul_is_low_r ? mul_prod_p[31:0] : mul_prod_p[63:32];
+assign mul_done_r = 1'b1;
+wire [31:0] mul_result = (es_mext_op == 3'h0) ? mul_prod_comb[31:0] : mul_prod_comb[63:32];
 
 //-------------------------------------------------------------
 // M-extension: Divider (33 cycles iterative restoring)
@@ -488,7 +471,7 @@ integer cnt_stall_div = 0;
 always @(posedge clk) begin
     if (!reset) begin
         cnt_cycles_es <= cnt_cycles_es + 1;
-        if (es_valid && es_is_mul && (mul_stage == 2'd0))
+        if (es_valid && es_is_mul && es_allowin)
             cnt_mul_inst <= cnt_mul_inst + 1;
         if (div_start)
             cnt_div_inst <= cnt_div_inst + 1;
