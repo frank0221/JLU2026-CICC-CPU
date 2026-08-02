@@ -31,7 +31,9 @@ module if_stage(
     input      [  31: 0]     loop_upd_pc         ,
     input                    loop_upd_is_backward,
     // B-type mispredict from EXE (combinational, 2-cycle penalty)
-    input                    es_b_mispredict
+    input                    es_b_mispredict     ,
+    // ID-stage early branch mispredict
+    input                    ds_b_mispredict
 );
 
 //-------------------------------------------------------------
@@ -86,16 +88,16 @@ wire                  fs_ready_go        ;
 // Pipeline handshake
 //-------------------------------------------------------------
 assign fs_ready_go      = !br_stall;
-assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall || es_b_mispredict;
-assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret && !es_b_mispredict;
+assign fs_allowin       = !fs_valid || (fs_ready_go && ds_allowin) || br_stall || es_b_mispredict || ds_b_mispredict;
+assign fs_to_ds_valid   = fs_valid && fs_ready_go && !ws_ex && !ws_mret && !es_b_mispredict && !ds_b_mispredict;
 
 always @(posedge clk) begin
     if (reset) begin
         fs_valid <= 1'b0;
     end else if (br_stall) begin
         fs_valid <= 1'b0;  // JALR redirect: flush FS (3-cycle path)
-    end else if (es_b_mispredict) begin
-        // B-type mispredict: FS stays valid!
+    end else if (es_b_mispredict || ds_b_mispredict) begin
+        // Mispredict: FS stays valid!
         // PS already driving correct PC to IROM this cycle (combinational bypass)
         // At this posedge, IROM is outputting the correct instruction
         fs_valid <= 1'b1;
@@ -103,8 +105,8 @@ always @(posedge clk) begin
         fs_valid <= ps_to_fs_valid;
     end
 
-    // Latch IROM data: normal path OR B-type mispredict path
-    if (es_b_mispredict) begin
+    // Latch IROM data: normal path OR mispredict path
+    if (es_b_mispredict || ds_b_mispredict) begin
         ps_to_fs_bus_r <= ps_to_fs_bus;
     end else if (!br_stall && ps_to_fs_valid && fs_allowin) begin
         ps_to_fs_bus_r <= ps_to_fs_bus;
@@ -124,8 +126,8 @@ reg     [  31: 0]     fs_inst_r          ;
 always @(posedge clk) begin
     if (reset)
         fs_inst_r <= 32'b0;
-    else if (es_b_mispredict)
-        fs_inst_r <= inst_sram_rdata;  // B-type mispredict: latch correct instruction
+    else if (es_b_mispredict || ds_b_mispredict)
+        fs_inst_r <= inst_sram_rdata;  // Mispredict: latch correct instruction
     else if (ps_to_fs_valid && fs_allowin)
         fs_inst_r <= inst_sram_rdata;
 end

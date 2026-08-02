@@ -111,7 +111,10 @@ wire    [   2: 0]     es_mext_op         ;
 wire                  mul_done_r         ;
 wire                  div_done           ;
 
+wire                  es_early_b_mispredict;
+
 assign {
+    es_early_b_mispredict,
     es_is_mext      ,
     es_mext_op      ,
     es_ras_predicted,
@@ -383,7 +386,7 @@ wire [31:0] jalr_target = (es_rs1_value + jalr_offset) & ~32'h1;
 wire jalr_ras_hit = es_ras_predicted && (es_ras_target == jalr_target);
 
 // Separate B-type mispredict (2-cycle combinational) from JALR redirect (3-cycle registered)
-wire es_b_mispredict_raw = es_mispredict & es_valid & !ws_ex & !ws_mret;
+wire es_b_mispredict_raw = es_mispredict & es_valid & !es_early_b_mispredict & !ws_ex & !ws_mret;
 wire es_jalr_redirect    = es_inst_jalr & !jalr_ras_hit & es_valid & !ws_ex & !ws_mret;
 
 // es_br_taken: ANY redirect (used by DS to squash wrong instruction)

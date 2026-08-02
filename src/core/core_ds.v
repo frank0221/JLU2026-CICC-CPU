@@ -26,7 +26,10 @@ module id_stage(
     input      [`MS_FWD_BLK_BUS_WD -1:0]     ms_fwd_blk_bus      ,
     //to rf: for write back
     input      [`WS_TO_RF_BUS_WD -1:0]       ws_to_rf_bus        ,
-    input      [`WS_TO_CSR_BUS_WD -1:0]      ws_to_csr_bus
+    input      [`WS_TO_CSR_BUS_WD -1:0]      ws_to_csr_bus       ,
+    // Early branch redirect from ID
+    output                   ds_early_b_mispredict,
+    output     [  31: 0]     ds_early_b_correct_pc
                 );
 //-------------------------------------------------------------
 // pipeline
@@ -107,14 +110,15 @@ assign {
 
 // to es — expanded for branch-in-EXE + prediction + RAS + M-ext
 assign ds_to_es_bus                 = {
-    is_mext      ,                                                  //420 (M-extension flag)
-    mext_op      ,                                                  //419:417 (M-ext funct3)
-    ds_ras_predicted,                                               //416 (RAS prediction)
-    ds_ras_target,                                                  //415:384 (RAS target, 32 bits)
-    fw_or_bw     ,                                                  //383:383 (branch prediction)
-    br_b_target  ,                                                  //382:351 (32 bits, pre-computed)
-    inst_jal     ,                                                  //350:350
-    inst_beq     ,                                                  //349:349
+    ds_early_b_mispredict,                                          //422 (Early branch corrected in ID)
+    is_mext      ,                                                  //421 (M-extension flag)
+    mext_op      ,                                                  //420:418 (M-ext funct3)
+    ds_ras_predicted,                                               //417 (RAS prediction)
+    ds_ras_target,                                                  //416:385 (RAS target, 32 bits)
+    fw_or_bw     ,                                                  //384:384 (branch prediction)
+    br_b_target  ,                                                  //383:352 (32 bits, pre-computed)
+    inst_jal     ,                                                  //351:351
+    inst_beq     ,                                                  //350:350
     inst_bne     ,                                                  //348:348
     inst_blt     ,                                                  //347:347
     inst_bge     ,                                                  //346:346
@@ -507,6 +511,39 @@ assign rs2_value        =
     ((es_fwd_valid == 4'b1111) && (es_rf_dest == rs2) && (rs2 != 5'b0)) ? es_rf_data :
     ((ms_fwd_valid == 4'b1111) && (ms_rf_dest == rs2) && (rs2 != 5'b0)) ? ms_rf_data :
     ((rf_we == 4'b1111) && (rf_waddr  == rs2) && (rs2 != 5'b0)) ? rf_wdata :rf_rdata2;
+
+//-------------------------------------------------------------
+// ID Stage Early Branch & JALR Resolution
+//-------------------------------------------------------------
+wire ds_is_branch = inst_b_type && ds_valid;
+wire ds_is_jalr   = inst_jalr && ds_valid;
+
+// Fine-grained hazard check for operands in ID stage
+wire ds_rs1_hazard = use_rs1 && (rs1 != 5'b0) && ((es_blk_valid && es_hazard_rs1) || (ms_blk_valid && ms_hazard_rs1));
+wire ds_rs2_hazard = use_rs2 && (rs2 != 5'b0) && ((es_blk_valid && es_hazard_rs2) || (ms_blk_valid && ms_hazard_rs2));
+wire ds_operands_ready = !ds_rs1_hazard && !ds_rs2_hazard;
+
+// Evaluate actual branch condition with forwarded rs1_value and rs2_value
+wire ds_actual_taken = 
+    inst_beq  ? (rs1_value == rs2_value) :
+    inst_bne  ? (rs1_value != rs2_value) :
+    inst_blt  ? ($signed(rs1_value) < $signed(rs2_value)) :
+    inst_bge  ? ($signed(rs1_value) >= $signed(rs2_value)) :
+    inst_bltu ? (rs1_value < rs2_value) :
+    inst_bgeu ? (rs1_value >= rs2_value) : 1'b0;
+
+wire [31:0] ds_b_target    = ds_pc + {{19{imm_b[11]}}, imm_b, 1'b0};
+wire [31:0] ds_jalr_target = (rs1_value + {{20{imm_i[11]}}, imm_i}) & ~32'h1;
+
+// Predicted state from IF stage (fw_or_bw == 0 => taken, 1 => not taken)
+wire ds_predicted_taken = ds_is_branch ? ~fw_or_bw : 1'b0;
+
+// Mispredict detection in ID stage
+wire ds_b_mispredict    = ds_is_branch && ds_operands_ready && (ds_actual_taken != ds_predicted_taken);
+wire ds_jalr_mispredict = ds_is_jalr   && ds_operands_ready && (!ds_ras_predicted || (ds_ras_target != ds_jalr_target));
+
+assign ds_early_b_mispredict = (ds_b_mispredict || ds_jalr_mispredict) && ds_valid;
+assign ds_early_b_correct_pc = ds_b_mispredict ? (ds_actual_taken ? ds_b_target : (ds_pc + 32'd4)) : ds_jalr_target;
 
 //-------------------------------------------------------------
 // branch and jump — MOVED TO EXE STAGE
