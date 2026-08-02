@@ -3,7 +3,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
+#include <queue>
+
+#if defined(_WIN32) || defined(__CYGWIN__)
+#include <conio.h>
+#endif
 
 #include "Vstudent_top.h"
 #include "verilated.h"
@@ -13,6 +17,82 @@ static vluint64_t main_time = 0;
 double sc_time_stamp() {
     return static_cast<double>(main_time);
 }
+
+// 250MHz 物理主频下 115200 波特率分频周期数 = 250,000,000 / 115200 = 2170 周期/bit
+static const uint64_t BAUD_DIV_115200 = 2170;
+
+// 精准 115200 波特率串口解调器
+struct UartDemodulator {
+    enum State { IDLE, SAMPLING } state = IDLE;
+    uint64_t cnt = 0;
+    int bit_cnt = 0;
+    uint8_t shift = 0;
+    uint8_t prev_tx = 1;
+
+    void step(uint8_t tx_val) {
+        if (state == IDLE) {
+            if (prev_tx == 1 && tx_val == 0) { // 精准捕获 Start bit 起始位下降沿
+                state = SAMPLING;
+                cnt = 0;
+                bit_cnt = 0;
+                shift = 0;
+            }
+        } else if (state == SAMPLING) {
+            ++cnt;
+            // 精准计算数据位 0..7 的中点采样时刻 (1.5, 2.5, ..., 8.5 bit 周期)
+            const uint64_t target_sample = (BAUD_DIV_115200 * 3 / 2) + static_cast<uint64_t>(bit_cnt) * BAUD_DIV_115200;
+            if (cnt == target_sample) {
+                shift |= (static_cast<uint8_t>(tx_val & 1) << bit_cnt);
+                bit_cnt++;
+                if (bit_cnt == 8) {
+                    std::putchar(shift);
+                    std::fflush(stdout);
+                    state = IDLE; // 8数据位采完立即解锁 IDLE，绝不漏掉后续连续字节的 Start bit
+                }
+            }
+        }
+        prev_tx = tx_val;
+    }
+};
+
+struct UartModulator {
+    enum State { IDLE, BITS } state = IDLE;
+    uint64_t cnt = 0;
+    int bit_cnt = 0;
+    uint16_t frame = 0x3FF;
+    std::queue<uint8_t> send_q;
+
+    uint8_t step() {
+#if defined(_WIN32) || defined(__CYGWIN__)
+        if (_kbhit()) {
+            int ch = _getch();
+            if (ch == '\r') ch = '\n';
+            send_q.push(static_cast<uint8_t>(ch));
+        }
+#endif
+
+        if (state == IDLE) {
+            if (!send_q.empty()) {
+                uint8_t byte = send_q.front();
+                send_q.pop();
+                frame = (1u << 9) | (static_cast<uint16_t>(byte) << 1) | 0u; // {1'b1, byte, 1'b0}
+                state = BITS;
+                cnt = 0;
+                bit_cnt = 0;
+            }
+            return 1;
+        } else {
+            uint8_t out_bit = (frame >> bit_cnt) & 1;
+            if (++cnt >= BAUD_DIV_115200) {
+                cnt = 0;
+                if (++bit_cnt >= 10) {
+                    state = IDLE;
+                }
+            }
+            return out_bit;
+        }
+    }
+};
 
 static uint64_t parse_cycles(int argc, char **argv, uint64_t default_cycles) {
     const char *prefix = "+cycles=";
@@ -25,18 +105,6 @@ static uint64_t parse_cycles(int argc, char **argv, uint64_t default_cycles) {
     }
 
     return default_cycles;
-}
-
-static uint64_t parse_u64_arg(int argc, char **argv, const char *name, uint64_t default_value) {
-    const size_t name_len = std::strlen(name);
-
-    for (int i = 1; i < argc; ++i) {
-        if (std::strncmp(argv[i], name, name_len) == 0 && argv[i][name_len] == '=') {
-            return std::strtoull(argv[i] + name_len + 1, nullptr, 0);
-        }
-    }
-
-    return default_value;
 }
 
 static bool parse_u32_arg(int argc, char **argv, const char *name, uint32_t *value) {
@@ -52,103 +120,10 @@ static bool parse_u32_arg(int argc, char **argv, const char *name, uint32_t *val
     return false;
 }
 
-static uint8_t seg_mask(uint64_t raw, int group) {
-    return static_cast<uint8_t>((raw >> (group * 10)) & 0x7f);
-}
-
-static uint8_t seg_select(uint64_t raw) {
-    return static_cast<uint8_t>(
-        (((raw >> 38) & 0x3) << 6) |
-        (((raw >> 28) & 0x3) << 4) |
-        (((raw >> 18) & 0x3) << 2) |
-        (((raw >>  8) & 0x3) << 0));
-}
-
-static char on(uint8_t seg, int bit, char ch) {
-    return (seg & (1u << bit)) ? ch : ' ';
-}
-
-static void print_led(uint32_t led) {
-    std::printf("led: 0x%08x  ", led);
-    for (int i = 31; i >= 0; --i) {
-        std::putchar((led & (1u << i)) ? '#' : '.');
-        if ((i % 4) == 0 && i != 0) {
-            std::putchar('_');
-        }
-    }
-    std::putchar('\n');
-}
-
-static void print_led_matrix(uint32_t led) {
-    std::printf("led matrix (bit31..bit0)\n");
-    for (int row = 0; row < 4; ++row) {
-        std::printf("  r%d ", row);
-        for (int col = 0; col < 8; ++col) {
-            const int bit = 31 - (row * 8 + col);
-            std::printf("[%c]", (led & (1u << bit)) ? '#' : '.');
-        }
-        std::putchar('\n');
-    }
-}
-
-static void print_seg_ascii(const std::array<uint8_t, 8> &digits) {
-    for (int row = 0; row < 3; ++row) {
-        for (int pos = 7; pos >= 0; --pos) {
-            const uint8_t seg = digits[pos];
-            if (row == 0) {
-                std::printf(" %c ", on(seg, 0, '_'));
-            } else if (row == 1) {
-                std::printf("%c%c%c", on(seg, 5, '|'), on(seg, 6, '_'), on(seg, 1, '|'));
-            } else {
-                std::printf("%c%c%c", on(seg, 4, '|'), on(seg, 3, '_'), on(seg, 2, '|'));
-            }
-            std::putchar(' ');
-        }
-        std::putchar('\n');
-    }
-}
-
-static void update_seg_digits(uint64_t raw, std::array<uint8_t, 8> &digits) {
-    const uint8_t select = seg_select(raw);
-
-    for (int group = 0; group < 4; ++group) {
-        const uint8_t mask = seg_mask(raw, group);
-        const int low_pos = group * 2;
-        const int high_pos = low_pos + 1;
-
-        if (select & (1u << low_pos)) {
-            digits[low_pos] = mask;
-        }
-        if (select & (1u << high_pos)) {
-            digits[high_pos] = mask;
-        }
-    }
-}
-
-static void print_panel(uint64_t cycle, uint32_t led, uint64_t seg_raw,
-                        const std::array<uint8_t, 8> &digits) {
-    const uint8_t select = seg_select(seg_raw);
-
-    std::printf("------------------------------------------------------------\n");
-    print_led(led);
-    print_led_matrix(led);
-    std::printf("seg: 0x%010llx at cycle %llu\n",
-                static_cast<unsigned long long>(seg_raw & 0xffffffffffULL),
-                static_cast<unsigned long long>(cycle));
-    std::printf("select en ");
-    for (int i = 7; i >= 0; --i) {
-        std::putchar((select & (1u << i)) ? '1' : '0');
-    }
-    std::putchar('\n');
-    print_seg_ascii(digits);
-    std::fflush(stdout);
-}
-
 int main(int argc, char **argv) {
     Verilated::commandArgs(argc, argv);
 
-    const uint64_t max_cycles = parse_cycles(argc, argv, 2000000ULL);
-    const uint64_t cnt_ticks_per_cycle = parse_u64_arg(argc, argv, "+cnt-ticks", 1);
+    const uint64_t max_cycles = parse_cycles(argc, argv, 0ULL);
     uint32_t stop_led = 0;
     const bool stop_on_led = parse_u32_arg(argc, argv, "+stop-led", &stop_led);
     Vstudent_top top;
@@ -158,19 +133,17 @@ int main(int argc, char **argv) {
     top.w_clk_rst = 1;
     top.virtual_key = 0;
     top.virtual_sw = 0;
+    top.i_uart_rx = 1;
 
-    bool have_panel = false;
-    uint32_t last_led = 0;
-    uint64_t last_seg = 0;
-    std::array<uint8_t, 8> seg_digits{};
-    std::array<uint8_t, 8> last_seg_digits{};
+    UartDemodulator uart_rx_demod;
+    UartModulator uart_tx_mod;
 
-    for (uint64_t cycle = 0; cycle < max_cycles && !Verilated::gotFinish(); ++cycle) {
+    for (uint64_t cycle = 0; (max_cycles == 0 || cycle < max_cycles) && !Verilated::gotFinish(); ++cycle) {
         top.w_clk_rst = (cycle < 20) ? 1 : 0;
-
-        // w_clk_50Mhz (50MHz) is 1/4 of w_cpu_clk (200MHz) frequency.
-        // It stays low for 2 CPU cycles, and high for 2 CPU cycles.
         top.w_clk_50Mhz = (cycle % 4 < 2) ? 0 : 1;
+
+        // 驱动模拟键盘按键发送串行流给 CPU
+        top.i_uart_rx = uart_tx_mod.step();
 
         top.w_cpu_clk = 0;
         top.eval();
@@ -180,37 +153,18 @@ int main(int argc, char **argv) {
         top.eval();
         ++main_time;
 
-        const uint32_t led = static_cast<uint32_t>(top.virtual_led);
-        const uint64_t seg = static_cast<uint64_t>(top.virtual_seg) & 0xffffffffffULL;
-        update_seg_digits(seg, seg_digits);
+        // 监听 CPU 串口引脚发送，并在控制台上解调打印
+        uart_rx_demod.step(top.o_uart_tx);
 
-        if (!have_panel || led != last_led || seg_digits != last_seg_digits) {
-            print_panel(cycle, led, seg, seg_digits);
-            have_panel = true;
-            last_led = led;
-            last_seg_digits = seg_digits;
-        }
-        if (seg != last_seg) {
-            last_seg = seg;
-        }
-        static int stop_countdown = -1;
-        if (stop_on_led && led == stop_led && stop_countdown < 0) {
-            stop_countdown = 20; // Wait 20 cycles for SEG dynamic multiplexer to complete full scan
-        }
-        if (stop_countdown > 0) {
-            if (--stop_countdown == 0) {
-                std::printf("[sim] stop-led matched 0x%08x at cycle %llu\n",
-                            led,
-                            static_cast<unsigned long long>(cycle));
-                break;
-            }
+        const uint32_t led = static_cast<uint32_t>(top.virtual_led);
+        if (stop_on_led && led == stop_led) {
+            std::printf("\n[sim] stop-led matched 0x%08x at cycle %llu\n",
+                        led,
+                        static_cast<unsigned long long>(cycle));
+            break;
         }
     }
 
-    std::printf("[sim] finished at cycle %llu, final led=0x%08x, final seg=0x%010llx\n",
-                static_cast<unsigned long long>(max_cycles),
-                last_led,
-                static_cast<unsigned long long>(last_seg));
     top.final();
     return 0;
 }

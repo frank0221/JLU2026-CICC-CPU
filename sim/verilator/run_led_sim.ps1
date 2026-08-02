@@ -214,9 +214,16 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-$Exe = Join-Path $BuildDir "Vstudent_top"
-if ($env:OS -eq "Windows_NT") {
-    $Exe = "$Exe.exe"
+$ExeBase = Join-Path $BuildDir "Vstudent_top_runner.exe"
+if (Test-Path -LiteralPath $ExeBase) {
+    try {
+        Remove-Item -LiteralPath $ExeBase -Force -ErrorAction Stop
+        $Exe = $ExeBase
+    } catch {
+        $Exe = Join-Path $BuildDir ("Vstudent_top_run_" + [DateTime]::Now.Ticks + ".exe")
+    }
+} else {
+    $Exe = $ExeBase
 }
 
 $CompileArgs = @(

@@ -1,24 +1,8 @@
 `timescale 1ns / 1ps
 //////////////////////////////////////////////////////////////////////////////////
-// Company:
-// Engineer:
-//
-// Create Date: 04/16/2025 06:21:13 PM
-// Design Name:
 // Module Name: student_top
-// Project Name:
-// Target Devices:
-// Tool Versions:
-// Description:
-//
-// Dependencies:
-//
-// Revision:
-// Revision 0.01 - File Created
-// Additional Comments:
-//
+// Description: CPU Top Integration with IROM & perip_bridge (UART MMIO 0x8020_2000)
 //////////////////////////////////////////////////////////////////////////////////
-
 
 module student_top#(
         parameter                           P_SW_CNT            = 64,
@@ -33,7 +17,10 @@ module student_top#(
         input  [P_SW_CNT  - 1:0]                    virtual_sw    ,
 
         output [P_LED_CNT - 1:0]                    virtual_led   ,
-        output [P_SEG_CNT - 1:0]                    virtual_seg
+        output [P_SEG_CNT - 1:0]                    virtual_seg   ,
+
+        input                                       i_uart_rx     ,
+        output                                      o_uart_tx
     );
 
     // IROM
@@ -82,7 +69,9 @@ module student_top#(
                      .virtual_sw_input	(virtual_sw),
                      .virtual_key_input	(virtual_key),
                      .virtual_seg_output	(virtual_seg),
-                     .virtual_led_output (virtual_led)
+                     .virtual_led_output (virtual_led),
+                     .i_uart_rx          (i_uart_rx),
+                     .o_uart_tx          (o_uart_tx)
                  );
 
     assign perip_rdata = mmio_rdata;
