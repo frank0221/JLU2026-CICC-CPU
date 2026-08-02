@@ -1,24 +1,8 @@
 `timescale 1ns / 1ps
 //////////////////////////////////////////////////////////////////////////////////
-// Company: 
-// Engineer: 
-// 
-// Create Date: 04/16/2025 06:21:44 PM
-// Design Name: 
 // Module Name: top
-// Project Name: 
-// Target Devices: 
-// Tool Versions: 
-// Description: 
-// 
-// Dependencies: 
-// 
-// Revision:
-// Revision 0.01 - File Created
-// Additional Comments:
-// 
+// Description: Top-level FPGA module connecting PLL and CPU to physical pins
 //////////////////////////////////////////////////////////////////////////////////
-
 
 module top(
     input  wire i_sys_clk_p         ,
@@ -33,14 +17,9 @@ module top(
     wire w_clk_50Mhz, cpu_clk;
     wire w_clk_rst;
 
-    wire [7:0] virtual_key;
-    wire [63:0] virtual_sw;
-
-    wire [7:0] rx_data;
-    wire rx_ready;
-    wire tx_start;
-    wire [7:0] tx_data;
-    wire tx_busy;
+    // Fixed default input vectors for key and switch
+    wire [7:0]  virtual_key = 8'h00;
+    wire [63:0] virtual_sw  = 64'h0;
 
     pll pll_inst(
         .clk_in1_p(i_sys_clk_p),
@@ -50,35 +29,6 @@ module top(
         .locked(w_clk_rst)
     );
 
-    uart #(
-        .CLK_FREQ(200000000),
-        .BAUD_RATE(9600)
-    ) uart_inst(
-        .clk(cpu_clk),
-        .rst_n(w_clk_rst),
-        .rx(i_uart_rx),
-        .rx_data(rx_data),
-        .rx_ready(rx_ready),
-        .tx(o_uart_tx),
-        .tx_data(tx_data),
-        .tx_start(tx_start),
-        .tx_busy(tx_busy)
-    );
-
-    twin_controller twin_controller_inst(
-        .clk(cpu_clk),
-        .rst_n(w_clk_rst),
-        .rx_ready(rx_ready),
-        .rx_data(rx_data),
-        .tx_start(tx_start),
-        .tx_data(tx_data),
-        .tx_busy(tx_busy),
-        .sw(virtual_sw),
-        .key(virtual_key),
-        .seg(virtual_seg),
-        .led(virtual_led)
-    );
-
     student_top student_top_inst(
         .w_cpu_clk(cpu_clk),
         .w_clk_50Mhz(w_clk_50Mhz),
@@ -86,8 +36,9 @@ module top(
         .virtual_key(virtual_key),
         .virtual_sw(virtual_sw),
         .virtual_led(virtual_led),
-        .virtual_seg(virtual_seg)
+        .virtual_seg(virtual_seg),
+        .i_uart_rx(i_uart_rx),
+        .o_uart_tx(o_uart_tx)
     );
 
 endmodule
-

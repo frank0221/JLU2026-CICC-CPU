@@ -158,6 +158,7 @@ int main(int argc, char **argv) {
     top.w_clk_rst = 1;
     top.virtual_key = 0;
     top.virtual_sw = 0;
+    top.i_uart_rx = 1;
 
     bool have_panel = false;
     uint32_t last_led = 0;
