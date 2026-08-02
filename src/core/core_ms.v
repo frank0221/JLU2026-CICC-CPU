@@ -1,5 +1,114 @@
 `include "core.v"
 
+module agu_stage(
+    input                    clk                 ,
+    input                    reset               ,
+    input                    ms_allowin          ,
+    output                   as_allowin          ,
+    input                    es_to_as_valid      ,
+    input      [`ES_TO_MS_BUS_WD -1:0]     es_to_as_bus        ,
+    output                   as_to_ms_valid      ,
+    output     [`ES_TO_MS_BUS_WD -1:0]     as_to_ms_bus        ,
+    input                    ws_ex               ,
+    input                    ws_mret             ,
+    output     [`AS_FWD_BLK_BUS_WD -1:0]   as_fwd_blk_bus      ,
+    input                    es_data_sram_wen    ,
+    input      [   3: 0]     es_data_sram_wstrb  ,
+    input      [  31: 0]     es_data_sram_addr   ,
+    input      [  31: 0]     es_data_sram_wdata  ,
+    output                   data_sram_wen       ,
+    output     [   3: 0]     data_sram_wstrb     ,
+    output     [  31: 0]     data_sram_addr      ,
+    output     [  31: 0]     data_sram_wdata
+);
+
+reg     [`ES_TO_MS_BUS_WD -1:0]     as_bus_r          ;
+reg                                 as_valid          ;
+reg                                 as_data_sram_wen  ;
+reg     [   3: 0]                   as_data_sram_wstrb;
+reg     [  31: 0]                   as_data_sram_addr ;
+reg     [  31: 0]                   as_data_sram_wdata;
+
+wire                  as_ready_go        ;
+wire                  as_res_from_mem    ;
+wire                  as_gpr_we          ;
+wire    [   4: 0]     as_dest            ;
+wire    [  31: 0]     as_exe_result      ;
+wire    [   3: 0]     as_fwd_valid       ;
+wire                  as_blk_valid       ;
+wire    [  31: 0]     as_rf_data         ;
+
+// Slot B fields from ES bus (at top of bus)
+wire                  as_slot_b_valid;
+wire                  as_gpr_we_b;
+wire [4:0]            as_dest_b;
+wire [31:0]           as_result_b;
+assign as_slot_b_valid = as_bus_r[259];
+assign as_gpr_we_b     = as_bus_r[258];
+assign as_dest_b       = as_bus_r[257:253];
+assign as_result_b     = as_bus_r[252:221];
+
+assign as_res_from_mem = as_bus_r[70];
+assign as_gpr_we       = as_bus_r[69];
+assign as_dest         = as_bus_r[68:64];
+assign as_exe_result   = as_bus_r[63:32];
+
+assign as_ready_go    = 1'b1;
+assign as_allowin     = !as_valid || (as_ready_go && ms_allowin);
+assign as_to_ms_valid = as_valid && as_ready_go && !ws_mret && !ws_ex;
+assign as_to_ms_bus   = as_bus_r;
+
+always @(posedge clk) begin
+    if (reset) begin
+        as_valid           <= 1'b0;
+        as_data_sram_wen   <= 1'b0;
+        as_data_sram_wstrb <= 4'b0;
+        as_data_sram_addr  <= 32'b0;
+        as_data_sram_wdata <= 32'b0;
+    end else if (as_allowin) begin
+        as_valid <= es_to_as_valid;
+        if (es_to_as_valid) begin
+            as_bus_r           <= es_to_as_bus;
+            as_data_sram_wen   <= es_data_sram_wen;
+            as_data_sram_wstrb <= es_data_sram_wstrb;
+            as_data_sram_addr  <= es_data_sram_addr;
+            as_data_sram_wdata <= es_data_sram_wdata;
+        end else begin
+            as_data_sram_wen   <= 1'b0;
+            as_data_sram_wstrb <= 4'b0;
+            as_data_sram_addr  <= 32'b0;
+            as_data_sram_wdata <= 32'b0;
+        end
+    end
+end
+
+assign data_sram_wen   = as_data_sram_wen;
+assign data_sram_wstrb = as_data_sram_wstrb;
+assign data_sram_addr  = as_data_sram_addr;
+assign data_sram_wdata = as_data_sram_wdata;
+
+assign as_fwd_valid     = {4{ as_valid && as_gpr_we && !as_res_from_mem }};
+assign as_rf_data       = as_exe_result;
+assign as_blk_valid     = as_valid && as_res_from_mem;
+
+// Slot B forward from AGU
+wire [3:0]  as_fwd_valid_b = {4{ as_valid && as_slot_b_valid && as_gpr_we_b }};
+
+assign as_fwd_blk_bus = {
+    // Slot B (42 bits, 83:42)
+    as_fwd_valid_b, // 83:80
+    as_dest_b,      // 79:75
+    as_result_b,    // 74:43
+    1'b0,           // 42 (no blocking)
+    // Slot A (42 bits, 41:0)
+    as_fwd_valid,
+    as_dest,
+    as_rf_data,
+    as_blk_valid
+};
+
+endmodule
+
 module mem_stage(
     input                    clk                 ,
     input                    reset               ,
@@ -53,7 +162,12 @@ wire    [  31: 0]     ms_data_sram_rdata;
 //wire    [   1: 0]     ms_st_addr;
 //wire                  es_mem_we_m;
 assign ms_data_sram_rdata = data_sram_rdata; // Direct from BRAM (arrives this cycle)
+wire [31:0] ms_stack_rdata_aligned;
+wire        ms_is_stack_load;
+
 assign {
+    ms_stack_rdata_aligned,
+    ms_is_stack_load,
     ms_einst        ,                                               //220:189
     es_ebreak       ,                                               //188:188
     es_ecall        ,                                               //187:187
@@ -107,10 +221,18 @@ wire [31:0] ms_load_result  = ms_inst_lw  ? ms_data_sram_rdata :
                               ms_inst_lb  ? {{24{ms_raw_byte[7]}}, ms_raw_byte} :
                                             32'b0;
 
-assign ms_result        = ms_res_from_mem ? ms_load_result : ms_exe_result;
+assign ms_result        = ms_is_stack_load ? ms_stack_rdata_aligned :
+                          ms_res_from_mem  ? ms_load_result        : 
+                                             ms_exe_result;
 assign ms_gpr_strb = {4{ms_gpr_we}};
 
 assign ms_to_ws_bus = {
+    // Slot B passthrough (39 bits, 295:257)
+    ms_slot_b_valid ,                                                 //295
+    ms_gpr_we_b     ,                                                 //294
+    ms_dest_b       ,                                                 //293:289
+    ms_result_b     ,                                                 //288:257
+    // Original (257 bits, 256:0)
     ms_data_sram_rdata,                                               //256:225
     ms_ld_addr      ,                                                 //224:223
     ms_inst_lw      ,                                                 //222:222
@@ -163,12 +285,14 @@ wire    [31: 0]     ms_rf_data         ;
 
 // With BRAM output register: load data NOT available in MS (arrives 1 cycle late)
 // Only forward non-load ALU results from MS; loads forwarded from WB instead.
-assign ms_fwd_valid     = {4{ ms_valid && ms_gpr_we && !ms_res_from_mem }} & ms_gpr_strb;
+// For stack load, data is available early and can be forwarded.
+assign ms_fwd_valid     = {4{ ms_valid && ms_gpr_we && (!ms_res_from_mem || ms_is_stack_load) }} & ms_gpr_strb;
 assign ms_rf_dest       = ms_dest;
-assign ms_rf_data       = ms_exe_result;  // ALU result only (no load data here)
+assign ms_rf_data       = ms_is_stack_load ? ms_stack_rdata_aligned : ms_exe_result;  // Stack load or ALU result only
 
 // Block DS when load is in MS (data not available yet, arrives at WB)
-wire ms_blk_valid       = ms_valid && ms_res_from_mem;
+// Stack loads do not block because data is available in MS
+wire ms_blk_valid       = ms_valid && ms_res_from_mem && !ms_is_stack_load;
 assign ms_fwd_blk_bus = {
     ms_valid && ms_csr_we && !ws_ex && !ws_mret, // 54:54
     ms_csr_addr,                                 // 53:42
