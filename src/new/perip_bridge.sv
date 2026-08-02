@@ -67,10 +67,6 @@ module perip_bridge(
                 end
             endcase
 `ifdef VERILATOR
-            if (perip_addr == UART_DATA_ADDR) begin
-                $write("%c", perip_wdata[7:0]);
-                $fflush();
-            end
             if ($test$plusargs("trace_mmio")) begin
                 case (perip_addr)
                     LED_ADDR:       $display("[mmio] t=%0t LED <= 0x%08x", $time, perip_wdata);

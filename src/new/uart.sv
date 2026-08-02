@@ -58,7 +58,8 @@ module uart #(
             end else if (tx_busy) begin
                 if (tx_baud_cnt >= BAUD_DIV - 1) begin
                     tx_baud_cnt <= 32'd0;
-                    if (tx_bit_cnt >= 4'd9) begin
+                    if (tx_bit_cnt == 4'd9) begin
+                        // 只有 Stop bit 同样完整维持了 BAUD_DIV 周期后，才置 tx_busy 为 0
                         tx_busy <= 1'b0;
                         tx_pin  <= 1'b1; // idle high
                     end else begin
