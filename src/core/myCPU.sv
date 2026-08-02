@@ -113,6 +113,9 @@ dram_driver dram_inst (
     .perip_rdata (dram_rdata)
 );
 
+wire        ds_early_b_mispredict;
+wire [31:0] ds_early_b_correct_pc;
+
 // PIF stage
 pre_if_stage pre_if_stage(
     .clk            (clk            ),//i
@@ -139,7 +142,10 @@ pre_if_stage pre_if_stage(
     .ds_b_mispredict (ds_b_mispredict ),
     .ds_b_correct_pc (ds_b_correct_pc ),
     .es_b_mispredict (es_b_mispredict ),
-    .es_b_correct_pc (es_b_correct_pc )
+    .es_b_correct_pc (es_b_correct_pc ),
+    // ID-stage early branch mispredict
+    .ds_b_mispredict (ds_early_b_mispredict ),
+    .ds_b_correct_pc (ds_early_b_correct_pc )
 );
 
 
@@ -174,9 +180,9 @@ if_stage if_stage(
     // Loop predictor update from EXE
     .loop_upd_pc         (loop_upd_pc         ),
     .loop_upd_is_backward(loop_upd_is_backward),
-    // B-type mispredict bypass
-    .ds_b_mispredict (ds_b_mispredict ),
-    .es_b_mispredict (es_b_mispredict )
+    // B-type mispredict from EXE
+    .es_b_mispredict (es_b_mispredict ),
+    .ds_b_mispredict (ds_early_b_mispredict )
 );
 wire flush;
 wire [31:0] flush_target;
@@ -207,9 +213,9 @@ id_stage id_stage(
     //to rf: for write back
     .ws_to_rf_bus   (ws_to_rf_bus   ),
     .ws_to_csr_bus  (ws_to_csr_bus  ),
-    // ID-stage early branch resolution
-    .ds_b_mispredict (ds_b_mispredict ),
-    .ds_b_correct_pc (ds_b_correct_pc )
+    // Early branch redirect from ID
+    .ds_early_b_mispredict(ds_early_b_mispredict),
+    .ds_early_b_correct_pc(ds_early_b_correct_pc)
 );
 // EXE stage
 exe_stage exe_stage(

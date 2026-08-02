@@ -30,9 +30,10 @@ module if_stage(
     // Loop predictor update from EXE
     input      [  31: 0]     loop_upd_pc         ,
     input                    loop_upd_is_backward,
-    // B-type mispredict bypass (ds_b_mispredict: 1-cycle, es_b_mispredict: 2-cycle)
-    input                    ds_b_mispredict     ,
-    input                    es_b_mispredict
+    // B-type mispredict from EXE (combinational, 2-cycle penalty)
+    input                    es_b_mispredict     ,
+    // ID-stage early branch mispredict
+    input                    ds_b_mispredict
 );
 
 //-------------------------------------------------------------
@@ -96,7 +97,7 @@ always @(posedge clk) begin
     end else if (br_stall) begin
         fs_valid <= 1'b0;  // JALR redirect: flush FS (3-cycle path)
     end else if (es_b_mispredict || ds_b_mispredict) begin
-        // B-type mispredict: FS stays valid!
+        // Mispredict: FS stays valid!
         // PS already driving correct PC to IROM this cycle (combinational bypass)
         // At this posedge, IROM is outputting the correct instruction
         fs_valid <= 1'b1;
@@ -104,7 +105,7 @@ always @(posedge clk) begin
         fs_valid <= ps_to_fs_valid;
     end
 
-    // Latch IROM data: normal path OR B-type mispredict path
+    // Latch IROM data: normal path OR mispredict path
     if (es_b_mispredict || ds_b_mispredict) begin
         ps_to_fs_bus_r <= ps_to_fs_bus;
     end else if (!br_stall && ps_to_fs_valid && fs_allowin) begin
@@ -125,8 +126,8 @@ reg     [  31: 0]     fs_inst_r          ;
 always @(posedge clk) begin
     if (reset)
         fs_inst_r <= 32'b0;
-    else if (es_b_mispredict)
-        fs_inst_r <= inst_sram_rdata;  // B-type mispredict: latch correct instruction
+    else if (es_b_mispredict || ds_b_mispredict)
+        fs_inst_r <= inst_sram_rdata;  // Mispredict: latch correct instruction
     else if (ps_to_fs_valid && fs_allowin)
         fs_inst_r <= inst_sram_rdata;
 end
